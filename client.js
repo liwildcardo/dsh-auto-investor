@@ -254,7 +254,10 @@ window.__ModuleLoader__.load({
       .ai-axis .time.start { left: 54px; }
       .ai-axis .time.end { right: 0; }
 
-      .ai-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      /* Six columns need a floor: below it the table scrolls rather than
+         compressing numbers into unreadable slivers. */
+      .ai-table-scroll { overflow-x: auto; }
+      .ai-table { width: 100%; min-width: 460px; border-collapse: collapse; font-size: 12px; }
       .ai-table th { text-align: left; color: var(--dsw-alias-label-secondary);
         font-weight: 600; font-size: 11px; padding: 8px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
       /* Numeric columns right-align in data, so their headers must too. */
@@ -281,7 +284,7 @@ window.__ModuleLoader__.load({
       /* One ring for every control: a keyboard user must always see where
          they are, and colour alone cannot say it. */
       .ai-btn:focus-visible, .ai-tab:focus-visible, .ai-pager .pg-btn:focus-visible,
-      .ai-chip-x:focus-visible, .ai-input:focus-visible {
+      .ai-chip-x:focus-visible, .ai-input:focus-visible, .ai-table-scroll:focus-visible {
         outline: 2px solid var(--dsw-alias-brand-primary);
         outline-offset: 2px; }
 
@@ -509,8 +512,10 @@ window.__ModuleLoader__.load({
       // (state=null loading frame vs loaded frame), or the view crashes black.
       const [verIdx, setVerIdx] = React.useState(0);
       const [reflIdx, setReflIdx] = React.useState(0);
-      // Re-fetch driver for the error frame's 重试 button. Kept LAST among the
-      // state hooks so the indices above never move.
+      // Trades and news page in windows rather than truncating silently.
+      const [tradeIdx, setTradeIdx] = React.useState(0);
+      const [newsIdx, setNewsIdx] = React.useState(0);
+      // Re-fetch driver for the error frame's 重试 button.
       const [reloadTick, setReloadTick] = React.useState(0);
 
       React.useEffect(() => {
@@ -650,30 +655,40 @@ window.__ModuleLoader__.load({
       // Column alignment follows the data: a column whose cells carry `num`
       // right-aligns, and its header must too (headers used to stay left while
       // values sat right — the header/value misalignment users saw).
-      const table = (head, rows) => {
+      const table = (head, rows, label) => {
         const numCol = head.map((_, i) => rows.some((tr) => {
           const td = kidsOf(tr)[i];
           return td != null && typeof td === 'object'
             && /\bnum\b/.test(td.props?.className ?? '');
         }));
-        return h('table', { className: 'ai-table' },
+        // A six-column table cannot squish on a phone: it scrolls instead, and
+        // the region is focusable so keyboard users can reach the far side.
+        return h('div', {
+          className: 'ai-table-scroll',
+          tabIndex: 0,
+          role: 'region',
+          'aria-label': label ?? head.join('、'),
+        },
+        h('table', { className: 'ai-table' },
           h('thead', null, h('tr', null, head.map((x, i) =>
             h('th', { key: x, className: numCol[i] ? 'num' : null, scope: 'col' }, x)))),
-          h('tbody', null, rows));
+          h('tbody', null, rows)));
       };
       const card = (accent, title, right, children) => h('div', { className: `ai-card ai-acc-${accent}` },
         h(Section, { accent, title, right }),
         h('div', { className: 'ai-body' }, ...children));
-      // History pager: ‹ older · n/total · › newer (pos 0 = newest).
-      const pager = (page, setIdx) => h('div', { className: 'ai-pager' },
+      // History pager: ‹ older · n/total · › newer (newest page first).
+      // Takes callbacks rather than an index setter so pageItem (one item)
+      // and pageWindow (a slice) can share it.
+      const pager = (page, onOlder, onNewer) => h('div', { className: 'ai-pager' },
         h('button', {
           className: 'pg-btn', type: 'button', 'aria-label': '上一条',
-          disabled: !page.canOlder, onClick: () => setIdx(page.pos + 1),
+          disabled: !page.canOlder, onClick: onOlder,
         }, '‹'),
         h('span', { className: 'pg-label', 'aria-live': 'polite' }, page.label),
         h('button', {
           className: 'pg-btn', type: 'button', 'aria-label': '下一条',
-          disabled: !page.canNewer, onClick: () => setIdx(page.pos - 1),
+          disabled: !page.canNewer, onClick: onNewer,
         }, '›'));
       const pill = (cls, text) => h('span', { className: `ai-pill${cls ? ` ${cls}` : ''}` },
         h('span', { className: 'dot' }), text);
@@ -855,8 +870,11 @@ window.__ModuleLoader__.load({
           r.versionCreated ? h('span', { className: 'ai-chip' }, '新版本') : null),
         h('div', { className: 'ai-strat-text' }, reflBody(r))));
 
-      const trades = (state.trades ?? []).slice(0, 10).map((t, i) => h('tr', { key: i },
-        h('td', null, new Date(t.ts).toLocaleString('zh-CN')),
+      // Paged in windows of 10 rather than a silent truncation, so the count
+      // in the card header can honestly describe what is loaded.
+      const tradePage = pageWindow(state.trades ?? [], tradeIdx, 10);
+      const trades = tradePage.items.map((t, i) => h('tr', { key: i },
+        h('td', null, fmtWhen(t.ts)),
         h('td', { className: t.side === 'buy' ? 'ai-up' : 'ai-down' }, t.side === 'buy' ? '买入' : '卖出'),
         h('td', null, t.symbol ?? '—'),
         h('td', null, t.name || nameOf.get(t.symbol) || '—'),
@@ -865,16 +883,16 @@ window.__ModuleLoader__.load({
 
       // The card is titled 最新资讯: show newest-first (dated before
       // estimated), regardless of the relevance ranking used for the prompt.
-      const news = (state.news ?? [])
+      const newsSorted = (state.news ?? [])
         .slice()
         .sort((a, b) => (Number(a.tsEstimated) - Number(b.tsEstimated))
-          || ((b.ts ?? 0) - (a.ts ?? 0)))
-        .slice(0, 8)
-        .map((n, i) => h('li', { key: i },
-          h('a', { href: n.url, target: '_blank', rel: 'noreferrer' }, plain(n.title)),
-          h('div', null,
-            h('span', { className: 'ai-src' }, n.source ?? ''),
-            h('span', { className: 'ai-chip' }, newsWhen(n) || '—'))));
+          || ((b.ts ?? 0) - (a.ts ?? 0)));
+      const newsPage = pageWindow(newsSorted, newsIdx, 8);
+      const news = newsPage.items.map((n, i) => h('li', { key: i },
+        h('a', { href: n.url, target: '_blank', rel: 'noreferrer' }, plain(n.title)),
+        h('div', null,
+          h('span', { className: 'ai-src' }, n.source ?? ''),
+          h('span', { className: 'ai-chip' }, newsWhen(n) || '—'))));
 
       const riskLine = strat.risk
         ? h('div', { className: 'ai-plan' },
@@ -938,7 +956,7 @@ window.__ModuleLoader__.load({
           card('brand', '持仓', h('span', { className: 'ai-src' }, `${positions.length} 个`), [
             positions.length === 0
               ? h('div', { className: 'ai-empty' }, '空仓 — 引擎会在信号满足条件时自动建仓')
-              : table(['标的', '名称', '数量', '成本', '现价', '盈亏'], positionRows),
+              : table(['标的', '名称', '数量', '成本', '现价', '盈亏'], positionRows, '持仓明细'),
           ]),
           card('grey', '行情走势', h('span', { className: 'ai-src' }, activeSym), [
             isMulti && watchlist.length > 0
@@ -959,25 +977,35 @@ window.__ModuleLoader__.load({
             cur.critique
               ? h('div', { className: 'ai-note' }, `复盘结论：${cur.critique}`)
               : h('div', { className: 'ai-empty' }, '该版本还没有复盘结论'),
-            (state.versions ?? []).length > 1 ? pager(verPage, setVerIdx) : null,
+            (state.versions ?? []).length > 1
+              ? pager(verPage, () => setVerIdx(verPage.pos + 1), () => setVerIdx(verPage.pos - 1))
+              : null,
           ]),
           card('red', '复盘记录', h('span', { className: 'ai-src' }, `共 ${(state.reflections ?? []).length} 次`), [
             (state.reflections ?? []).length === 0
               ? h('div', { className: 'ai-empty' }, '暂无复盘')
               : h('ul', { className: 'ai-news' }, reflections),
-            (state.reflections ?? []).length > 1 ? pager(reflPage, setReflIdx) : null,
+            (state.reflections ?? []).length > 1
+              ? pager(reflPage, () => setReflIdx(reflPage.pos + 1), () => setReflIdx(reflPage.pos - 1))
+              : null,
           ])),
 
         h('div', { className: 'ai-grid' },
-          card('grey', '交易记录', h('span', { className: 'ai-src' }, `共 ${(state.trades ?? []).length} 笔`), [
+          card('grey', '交易记录', h('span', { className: 'ai-src' }, `最近 ${(state.trades ?? []).length} 笔`), [
             (state.trades ?? []).length === 0
               ? h('div', { className: 'ai-empty' }, '暂无成交')
-              : table(['时间', '方向', '标的', '名称', '价格', '金额'], trades),
+              : table(['时间', '方向', '标的', '名称', '价格', '金额'], trades, '交易记录'),
+            (state.trades ?? []).length > 10
+              ? pager(tradePage, () => setTradeIdx(tradeIdx + 1), () => setTradeIdx(tradeIdx - 1))
+              : null,
           ]),
-          card('grey', '最新资讯', h('span', { className: 'ai-src' }, `共 ${(state.news ?? []).length} 条`), [
+          card('grey', '最新资讯', h('span', { className: 'ai-src' }, `最近 ${(state.news ?? []).length} 条`), [
             (state.news ?? []).length === 0
               ? h('div', { className: 'ai-empty' }, '暂无相关资讯')
               : h('ul', { className: 'ai-news' }, news),
+            (state.news ?? []).length > 8
+              ? pager(newsPage, () => setNewsIdx(newsIdx + 1), () => setNewsIdx(newsIdx - 1))
+              : null,
           ])),
 
         // The three actions moved into the header; only the standing

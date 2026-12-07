@@ -766,3 +766,36 @@ test('sparkline keeps axis labels readable by moving them out of the scaled SVG'
   const prices = labels.filter(l => /^\d[\d,]*\.\d{2}$/.test(l));
   assert.equal(prices.length, 3, 'three formatted price ticks');
 });
+
+test('tables scroll horizontally and history cards page like the rest', async () => {
+  const manyTrades = Array.from({ length: 17 }, (_, i) => ({
+    ts: Date.now() - i * 60000, side: i % 2 ? 'buy' : 'sell',
+    symbol: 'AU9999', price: 870, rmb: 1000,
+  }));
+  const manyNews = Array.from({ length: 17 }, (_, i) => ({
+    title: `新闻${i}`, url: 'http://x', source: 's',
+    ts: Date.now() - i * 60000, tsEstimated: false,
+  }));
+  const api = await loadClient({ ...fakeState, trades: manyTrades, news: manyNews });
+  const tree = renderPage(applyAndCapture(api));
+  const text = JSON.stringify(tree);
+
+  // Six columns on a phone cannot squish: the table scrolls instead.
+  const scrolls = findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-table-scroll'));
+  assert.ok(scrolls.length >= 2, 'both tables wrapped for horizontal scroll');
+  assert.ok(scrolls.every(s => s.props.tabIndex === 0), 'scroll regions are keyboard reachable');
+
+  // Trades and news page like 策略版本 and 复盘记录 instead of silently truncating.
+  const pgLabels = findTree(tree, n => n.type === 'span'
+    && String(n.props?.className ?? '').includes('pg-label'))
+    .map(s => (Array.isArray(s.children) ? s.children : [s.children]).join(''));
+  assert.ok(pgLabels.includes('2/2'), 'trades paged 10 at a time');
+  assert.ok(pgLabels.includes('3/3'), 'news paged 8 at a time');
+
+  // The count must describe what is loaded: the server caps both lists.
+  assert.ok(text.includes('最近 17 笔'), 'trade count states the loaded window');
+  assert.ok(text.includes('最近 17 条'), 'news count states the loaded window');
+  assert.ok(!text.includes('共 17 笔'), 'no misleading total for trades');
+  assert.ok(!text.includes('共 17 条'), 'no misleading total for news');
+});
