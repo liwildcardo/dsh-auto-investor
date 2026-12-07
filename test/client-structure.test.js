@@ -32,8 +32,11 @@ function loadClient(fakeState = undefined) {
         const i = hookIdx++;
         if (!(i in hookState)) {
           let v = typeof init === 'function' ? init() : init;
-          // only the dashboard's first null data slot receives the fake state
-          if (init === null && fakeState !== undefined && !fakeAssigned) {
+          // only the dashboard's first null-valued data slot receives the fake
+          // state. Match on the RESOLVED value so production code may use a
+          // lazy initializer (`useState(() => cache.get(id) ?? null)`) exactly
+          // as real React does; `init === null` alone would never fire for it.
+          if (v === null && fakeState !== undefined && !fakeAssigned) {
             fakeAssigned = true;
             v = fakeState;
           }
@@ -515,4 +518,12 @@ test('stock product renders watchlist editor, chart switcher and name columns', 
   // Name columns in positions and trades tables.
   assert.ok(text.includes('名称'), 'name column header present');
   assert.ok(text.includes('阿里巴巴'), 'trade name shown');
+});
+
+test('fake React resolves lazy useState initializers like real React', async () => {
+  const api = await loadClient(fakeState);
+  const reg = applyAndCapture(api);
+  const text = JSON.stringify(renderPage(reg));
+  assert.ok(text.includes('自动投资机 · 黄金'), 'data renders through a function initializer');
+  assert.ok(text.includes('AU9999'), 'fakeState injected when the initializer resolves to null');
 });
