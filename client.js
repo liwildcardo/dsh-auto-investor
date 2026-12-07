@@ -11,7 +11,27 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
 
-    const fmt = (v, d = 2) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '--');
+    // Money is grouped on the INTEGER part only — grouping the whole
+    // toFixed() string would corrupt decimals ("1234.5678" → "1234.5,678").
+    const groupInt = (s) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const fmt = (v, d = 2) => {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return '--';
+      const [int, frac] = v.toFixed(d).split('.');
+      return frac ? `${groupInt(int)}.${frac}` : groupInt(int);
+    };
+    // P&L always carries an explicit sign so colour is never the only channel.
+    const signed = (v, d = 2) => {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return '--';
+      return `${v > 0 ? '+' : ''}${fmt(v, d)}`;
+    };
+    // Compact stamp in Asia/Shanghai (fixed UTC+8), shared by trades,
+    // reflections and news so every table reads the same way.
+    const fmtWhen = (ts) => {
+      if (!Number.isFinite(ts)) return '--';
+      const d = new Date(ts + 8 * 3600_000);
+      const p = (x) => String(x).padStart(2, '0');
+      return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+    };
     const pnlClass = (v) => (v > 0 ? 'ai-up' : v < 0 ? 'ai-down' : 'ai-flat');
 
     /**
@@ -30,6 +50,26 @@ window.__ModuleLoader__.load({
         canOlder: pos < total - 1, // older entries exist
         canNewer: pos > 0,         // newer entries exist
         label: `${total - pos}/${total}`,
+      };
+    };
+
+    /**
+     * Page a history list in WINDOWS (pageItem yields one item; this yields a
+     * slice) so long lists — trades, news — can be browsed with the same pager
+     * and the same ‹=older semantics. Newest page is `pages/pages`.
+     */
+    const pageWindow = (list, pageFromEnd = 0, size = 10) => {
+      const arr = Array.isArray(list) ? list : [];
+      const total = arr.length;
+      const pages = Math.max(1, Math.ceil(total / size));
+      const page = Math.min(Math.max(pageFromEnd, 0), pages - 1);
+      const end = total - page * size;
+      const start = Math.max(0, end - size);
+      return {
+        items: arr.slice(start, end),
+        label: total ? `${pages - page}/${pages}` : '0/0',
+        canOlder: page < pages - 1,
+        canNewer: page > 0,
       };
     };
     // Decode HTML entities for rows stored before ingest-side decoding existed.
@@ -838,6 +878,10 @@ window.__ModuleLoader__.load({
 
     return {
       pageItem,
+      pageWindow,
+      fmt,
+      signed,
+      fmtWhen,
       inject: ['slots', 'locale'],
       apply(ctx) {
         const t = (zh, en) => {

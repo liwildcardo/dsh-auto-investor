@@ -527,3 +527,50 @@ test('fake React resolves lazy useState initializers like real React', async () 
   assert.ok(text.includes('自动投资机 · 黄金'), 'data renders through a function initializer');
   assert.ok(text.includes('AU9999'), 'fakeState injected when the initializer resolves to null');
 });
+
+test('formatting helpers group thousands, sign P&L and window history pages', async () => {
+  const api = await loadClient();
+  const { fmt, signed, fmtWhen, pageWindow } = api;
+
+  // Money is grouped so five-digit balances are scannable; junk stays '--'.
+  assert.equal(fmt(100848.32), '100,848.32');
+  assert.equal(fmt(98800), '98,800.00');
+  assert.equal(fmt(875.35), '875.35');
+  assert.equal(fmt('x'), '--');
+  assert.equal(fmt(null), '--');
+
+  // P&L always carries an explicit sign: colour is never the only channel.
+  assert.equal(signed(12.52), '+12.52');
+  assert.equal(signed(-3.1), '-3.10');
+  assert.equal(signed(0), '0.00');
+  assert.equal(signed(undefined), '--');
+
+  // Compact stamp shared by trades, reflections and news.
+  const ts = Date.UTC(2026, 11, 7, 7, 5); // 2026-12-07 15:05 Asia/Shanghai
+  assert.match(fmtWhen(ts), /^\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(fmtWhen(ts), '12-07 15:05');
+  assert.equal(fmtWhen('nope'), '--');
+
+  // Window paging matches pageItem's ‹=older semantics: newest page = n/n.
+  const list = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const newest = pageWindow(list, 0, 10);
+  assert.deepEqual(newest.items, [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.equal(newest.label, '2/2');
+  assert.equal(newest.canOlder, true);
+  assert.equal(newest.canNewer, false);
+
+  const older = pageWindow(list, 1, 10);
+  assert.deepEqual(older.items, [1, 2]);
+  assert.equal(older.label, '1/2');
+  assert.equal(older.canOlder, false);
+  assert.equal(older.canNewer, true);
+
+  const single = pageWindow([1, 2, 3], 0, 10);
+  assert.equal(single.label, '1/1');
+  assert.equal(single.canOlder, false);
+  assert.equal(single.canNewer, false);
+
+  const empty = pageWindow([], 0, 10);
+  assert.deepEqual(empty.items, []);
+  assert.equal(empty.label, '0/0');
+});
