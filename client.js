@@ -111,6 +111,18 @@ window.__ModuleLoader__.load({
       .ai-pill.err { color: var(--dsw-alias-state-error-primary); }
       .ai-pill.brand { color: var(--dsw-alias-brand-primary); }
 
+      .ai-head-right { display: flex; flex-direction: column; align-items: flex-end;
+        gap: 10px; }
+      .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+        justify-content: flex-end; }
+      .ai-notice { font-size: 12px; color: var(--dsw-alias-label-secondary);
+        text-align: right; }
+      @media (max-width: 700px) {
+        .ai-head-right { align-items: stretch; }
+        .ai-actions { justify-content: flex-start; }
+        .ai-notice { text-align: left; }
+      }
+
       .ai-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
       .ai-kpi { position: relative; padding: 14px 16px; border-radius: 12px;
         background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1);
@@ -135,6 +147,26 @@ window.__ModuleLoader__.load({
         font-size: 13px; font-weight: 600; background: var(--dsw-alias-bg-layer-2); }
       .ai-card > .ai-sec .ai-bar { width: 4px; height: 15px; border-radius: 2px; }
       .ai-card > .ai-body { padding: 16px; }
+
+      .ai-status-grid { display: grid; gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+      .ai-status-cell { padding: 10px 12px; border-radius: 10px; min-width: 0;
+        background: var(--dsw-alias-bg-layer-2);
+        border: 1px solid var(--dsw-alias-border-l1); }
+      .ai-status-cell.wide { grid-column: 1 / -1; }
+      .ai-status-cell .k { font-size: 11px; font-weight: 600; letter-spacing: .3px;
+        color: var(--dsw-alias-label-secondary); }
+      .ai-status-cell .v { margin-top: 4px; font-size: 17px; font-weight: 700;
+        font-variant-numeric: tabular-nums; line-height: 1.4; }
+      .ai-status-cell .s { margin-top: 3px; font-size: 11.5px; line-height: 1.55;
+        color: var(--dsw-alias-label-secondary); }
+      /* The wide cell holds chips, not a figure: drop the display sizing. */
+      .ai-status-cell.wide .v { font-size: 12px; font-weight: 400; margin-top: 6px; }
+      .ai-factor-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .ai-strat-cell .stale { color: var(--dsw-alias-state-warn-primary);
+        font-weight: 700; }
+      .ai-foot { font-size: 11.5px; line-height: 1.6;
+        color: var(--dsw-alias-label-secondary); }
 
       .ai-acc-brand  .ai-sec { color: var(--dsw-alias-brand-primary); }
       .ai-acc-brand  .ai-bar  { background: var(--dsw-alias-brand-primary); }
@@ -176,9 +208,11 @@ window.__ModuleLoader__.load({
       .ai-table tr:last-child td { border-bottom: none; }
       .ai-table .num { text-align: right; }
 
+      /* Spacing comes from the flex container's gap, not per-button margins:
+         margins skewed rows and left a ragged last line when they wrapped. */
       .ai-btn { border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary); border-radius: 10px; padding: 9px 18px;
-        cursor: pointer; font-size: 12.5px; font-weight: 600; margin: 0 8px 8px 0;
+        cursor: pointer; font-size: 12.5px; font-weight: 600; margin: 0;
         transition: border-color .15s, background .15s, color .15s; }
       .ai-btn:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
       .ai-btn:disabled { opacity: .5; cursor: default; }
@@ -536,15 +570,32 @@ window.__ModuleLoader__.load({
         h('div', { className: 'v' }, value),
         sub ? h('div', { className: 's' }, sub) : null);
 
+      // Feedback sits beside the buttons that caused it, not at the foot of
+      // the page: the user is looking at the header when an action resolves.
+      const noticeEl = notice
+        ? h('div', { className: 'ai-notice' }, notice)
+        : null;
+
+      const actions = h('div', { className: 'ai-actions' },
+        h('button', { className: 'ai-btn primary', disabled: busy, onClick: () => act('run') }, '立即分析'),
+        h('button', { className: 'ai-btn', disabled: busy, onClick: () => act('reflect') }, '立即复盘'),
+        h('button', {
+          className: 'ai-btn', disabled: busy,
+          onClick: () => act(state.paused ? 'resume' : 'pause'),
+        }, state.paused ? '恢复自动循环' : '暂停自动循环'));
+
       const header = h('div', { className: 'ai-head' },
         h('div', null,
           h('h2', { className: 'ai-title' }, `自动投资机 · ${p.name ?? productId}`),
           h('div', { className: 'ai-sub' },
             `${snap.currency ?? p.currency ?? ''} 计价 · 行情更新 ${updated}`)),
-        h('div', { className: 'ai-pills' },
-          state.tradingNow ? pill('ok', '交易中') : pill('', '休市'),
-          state.paused ? pill('warn', '已暂停') : null,
-          state.llm ? pill('brand', `模型 ${state.llm.provider}/${state.llm.model}`) : null));
+        h('div', { className: 'ai-head-right' },
+          h('div', { className: 'ai-pills' },
+            state.tradingNow ? pill('ok', '交易中') : pill('', '休市'),
+            state.paused ? pill('warn', '已暂停') : null,
+            state.llm ? pill('brand', `模型 ${state.llm.provider}/${state.llm.model}`) : null),
+          actions,
+          noticeEl));
 
       const kpis = h('div', { className: 'ai-kpis' },
         kpi('总资产', fmt(snap.totalValue), 'brand', fx ? `≈ ¥${fmt(snap.totalValue * fx)}` : null),
@@ -555,63 +606,90 @@ window.__ModuleLoader__.load({
         kpi('累计收益', fmt(snap.totalPnl), pnlClass(snap.totalPnl),
           `已实现 ${fmt(snap.realizedPnl)}`));
 
-      const fxNote = fx
-        ? h('div', { className: 'ai-note' },
-          `折人民币按汇率 ${fmt(fx, 4)} 估算（每 30 分钟刷新）。`)
-        : null;
+      // ---- 引擎状态: the four former prose lines, now one card of cells ----
+      // Each cell is label / value / detail. Detail strings stay whole so a
+      // reader (and a test) can still find "候选率 0%" as one phrase.
+      const statusCell = (label, value, sub, cls) =>
+        h('div', { className: `ai-status-cell${cls ? ` ${cls}` : ''}` },
+          h('div', { className: 'k' }, label),
+          h('div', { className: 'v' }, value),
+          sub ? h('div', { className: 's' }, sub) : null);
 
-      // Buy-and-hold benchmark: did the strategy actually add value?
+      const statusCells = [];
+
+      if (fx) {
+        statusCells.push(statusCell('汇率折算',
+          `1 ${snap.currency ?? p.currency ?? ''} = ¥${fmt(fx, 4)}`,
+          '折合人民币估算 · 每 30 分钟刷新'));
+      }
+
+      // Did the strategy actually beat just holding the asset?
       const bench = state.benchmark;
-      const benchNote = bench && bench.returnPct != null
-        ? (() => {
-          const initial = snap.totalValue - snap.totalPnl || 1;
-          const stratPct = (snap.totalPnl / initial) * 100;
-          const better = stratPct >= bench.returnPct;
-          return h('div', { className: 'ai-note' },
-            `买入持有基准：${bench.symbol} 自首笔成交 ${fmt(bench.price)} 起 ${bench.returnPct >= 0 ? '+' : ''}${fmt(bench.returnPct)}%`
-            + `　vs 策略 ${snap.totalPnl >= 0 ? '+' : ''}${fmt(snap.totalPnl)}（${stratPct >= 0 ? '+' : ''}${fmt(stratPct)}%）`
-            + (better ? '　✅ 跑赢基准' : '　⚠️ 落后基准'));
-        })()
-        : null;
+      if (bench && bench.returnPct != null) {
+        const initial = snap.totalValue - snap.totalPnl || 1;
+        const stratPct = (snap.totalPnl / initial) * 100;
+        const better = stratPct >= bench.returnPct;
+        statusCells.push(statusCell('对比买入持有',
+          h('span', { className: pnlClass(stratPct) }, `${signed(stratPct)}%`),
+          h('span', null,
+            `买入持有 ${signed(bench.returnPct)}% · `,
+            h('span', { className: pnlClass(better ? 1 : -1) }, better ? '跑赢' : '落后'))));
+      }
 
-      // Macro factors snapshot (spec §7): value + 5-day change + data date.
-      const factorNote = (() => {
-        const f = state.factors;
-        if (!f) return null;
-        const bp = (d) => (Number.isFinite(d) ? `${d >= 0 ? '+' : ''}${Math.round(d * 100)}bp` : '—');
+      // Why has / hasn't the engine traded — candidate rate, rejections,
+      // signal coverage and how many bars each symbol has vs. what it needs.
+      const health = state.health;
+      if (health && health.cycles) {
+        const rejections = Object.entries(health.rejections ?? {});
+        const detail = [
+          rejections.length
+            ? `拦截 ${rejections.map(([k, v]) => `${k}×${v}`).join('、')}`
+            : '无拦截',
+          health.signalCoverage != null ? `信号覆盖 ${Math.round(health.signalCoverage * 100)}%` : null,
+          health.bars?.length && health.barsRequired
+            ? `K线 ${Math.min(...health.bars.map(b => b.bars))}/${health.barsRequired}`
+            : null,
+        ].filter(Boolean).join(' · ');
+        statusCells.push(statusCell(`运行健康 · 近 ${health.cycles} 轮`,
+          `候选率 ${Math.round((health.candidateRate ?? 0) * 100)}%`, detail));
+      }
+
+      // Macro factors (spec §7): value + 5-day change + data date, one chip
+      // each, so three readings sit side by side instead of a bracketed run-on.
+      const f = state.factors;
+      if (f) {
         const pct = (d) => (Number.isFinite(d) ? `${d >= 0 ? '+' : ''}${d.toFixed(2)}%` : '—');
         const asOf = (x) => (x?.asOf ? String(x.asOf).slice(5) : '');
-        const mark = (x) => (x?.stale ? '【过期】' : '');
-        const parts = [];
-        parts.push(f.realYield
-          ? `实际收益率 ${Number.isFinite(f.realYield.value) ? `${f.realYield.value}%` : '—'}（5日${bp(f.realYield.delta5d)}，截至${asOf(f.realYield)}${mark(f.realYield)}）`
-          : '实际收益率 数据不可用');
-        parts.push(f.usdIndex
-          ? `美元指数 ${Number.isFinite(f.usdIndex.value) ? f.usdIndex.value.toFixed(2) : '—'}（5日${pct(f.usdIndex.delta5d)}，截至${asOf(f.usdIndex)}${mark(f.usdIndex)}）`
-          : '美元指数 数据不可用');
+        // One string per chip so the reading stays a single phrase — splitting
+        // label/value across spans would scatter "实际收益率 2.05%" in the DOM.
+        const factorChip = (text, x) => h('span', { className: 'ai-strat-cell' },
+          h('span', { className: 'v' }, text),
+          x?.stale ? h('span', { className: 'stale' }, '过期') : null);
+        const chips = [];
+        chips.push(f.realYield
+          ? factorChip(
+            `实际收益率 ${Number.isFinite(f.realYield.value) ? `${f.realYield.value}%` : '—'} · 5日 ${pct(f.realYield.delta5d)} · 截至 ${asOf(f.realYield)}`,
+            f.realYield)
+          : factorChip('实际收益率 数据不可用', null));
+        chips.push(f.usdIndex
+          ? factorChip(
+            `美元指数 ${Number.isFinite(f.usdIndex.value) ? f.usdIndex.value.toFixed(2) : '—'} · 5日 ${pct(f.usdIndex.delta5d)} · 截至 ${asOf(f.usdIndex)}`,
+            f.usdIndex)
+          : factorChip('美元指数 数据不可用', null));
         // Stock pools: cross-sectional PE range from the quote map.
         if (state.quote && typeof state.quote === 'object') {
           const pes = Object.values(state.quote)
             .map(q => q?.pe)
-            .filter(p => Number.isFinite(p) && p > 0)
+            .filter(q => Number.isFinite(q) && q > 0)
             .sort((a, b) => a - b);
-          if (pes.length >= 2) parts.push(`池内PE ${pes[0].toFixed(1)}~${pes[pes.length - 1].toFixed(1)}`);
+          if (pes.length >= 2) chips.push(factorChip(`池内PE ${pes[0].toFixed(1)}~${pes[pes.length - 1].toFixed(1)}`, null));
         }
-        return h('div', { className: 'ai-note' }, `宏观因子：${parts.join(' · ')}`);
-      })();
+        statusCells.push(statusCell('宏观因子',
+          h('div', { className: 'ai-factor-chips' }, ...chips), null, 'wide'));
+      }
 
-      //运行健康（批次 F）：为什么没有交易——候选率/拦截分布/信号覆盖/bars。
-      const health = state.health;
-      const healthNote = health && health.cycles
-        ? h('div', { className: 'ai-note' },
-          `运行健康（近${health.cycles}轮）：候选率 ${Math.round((health.candidateRate ?? 0) * 100)}%`
-          + (Object.keys(health.rejections ?? {}).length
-            ? ` · 拦截 ${Object.entries(health.rejections).map(([k, v]) => `${k}×${v}`).join('、')}`
-            : ' · 无拦截')
-          + (health.signalCoverage != null ? ` · 信号覆盖 ${Math.round(health.signalCoverage * 100)}%` : '')
-          + (health.bars?.length && health.barsRequired
-            ? ` · bars ${Math.min(...health.bars.map(b => b.bars))}/${health.barsRequired}`
-            : ''))
+      const statusCard = statusCells.length
+        ? card('grey', '引擎状态', null, [h('div', { className: 'ai-status-grid' }, ...statusCells)])
         : null;
 
       const watchlist = state.watchlist ?? [];
@@ -731,10 +809,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         header,
         kpis,
-        fxNote,
-        benchNote,
-        factorNote,
-        healthNote,
+        statusCard,
         watchlistCard,
 
         h('div', { className: 'ai-grid' },
@@ -783,15 +858,10 @@ window.__ModuleLoader__.load({
               : h('ul', { className: 'ai-news' }, news),
           ])),
 
-        card('brand', '操作', null, [
-          h('div', null,
-            h('button', { className: 'ai-btn primary', disabled: busy, onClick: () => act('run') }, '立即分析'),
-            h('button', { className: 'ai-btn', disabled: busy, onClick: () => act('reflect') }, '立即复盘'),
-            h('button', { className: 'ai-btn', disabled: busy, onClick: () => act(state.paused ? 'resume' : 'pause') }, state.paused ? '恢复自动循环' : '暂停自动循环')),
-          notice ? h('div', { className: 'ai-note' }, notice) : null,
-          h('div', { className: 'ai-note' },
-            '下单由策略引擎自动执行，用户无需也不能手动买卖；成交受交易时段、手数、费用、涨跌停、单笔与敞口上限约束。'),
-        ]));
+        // The three actions moved into the header; only the standing
+        // disclaimer remains, as a quiet footer instead of a card of its own.
+        h('div', { className: 'ai-foot' },
+          '下单由策略引擎自动执行，用户无需也不能手动买卖；成交受交易时段、手数、费用、涨跌停、单笔与敞口上限约束。'));
     }
 
     /** One plugin page: a product switcher on top, the selected dashboard below. */

@@ -206,9 +206,9 @@ test('macro factor summary renders with values and data dates', async () => {
   };
   const api = await loadClient(state);
   const text = JSON.stringify(renderPage(applyAndCapture(api)));
-  assert.ok(text.includes('宏观因子：'), 'factor summary row rendered');
+  assert.ok(text.includes('宏观因子'), 'factor summary rendered');
   assert.ok(text.includes('实际收益率 2.05%'), 'real yield value');
-  assert.ok(text.includes('-8bp'), '5-day change in bp');
+  assert.ok(text.includes('-0.08%'), '5-day change shown in percent, not basis points');
   assert.ok(text.includes('美元指数 99.12'), 'usd index value');
   assert.ok(!text.includes('【过期】'), 'fresh data not flagged');
 });
@@ -224,7 +224,8 @@ test('stale factors are flagged in the summary', async () => {
   };
   const api = await loadClient(state);
   const text = JSON.stringify(renderPage(applyAndCapture(api)));
-  assert.ok(text.includes('【过期】'), 'stale marker shown');
+  assert.ok(text.includes('过期'), 'stale marker shown');
+  assert.ok(!text.includes('【过期】'), 'marker is a plain word, not bracketed jargon');
   assert.ok(text.includes('美元指数 数据不可用'), 'missing factor stated');
 });
 
@@ -267,7 +268,7 @@ test('运行健康 line renders candidate rate, rejections and bars', async () =
   assert.ok(text.includes('候选率 0%'), 'candidate rate shown');
   assert.ok(text.includes('标的不在候选或持仓中×42'), 'rejection breakdown shown');
   assert.ok(text.includes('信号覆盖 45%'), 'coverage shown');
-  assert.ok(text.includes('bars 13/52'), 'bars vs requirement shown');
+  assert.ok(text.includes('K线 13/52'), 'bars vs requirement shown in plain language');
 });
 
 test('theme: brand-fill surfaces use the foreground token, never bare #fff', async () => {
@@ -573,4 +574,51 @@ test('formatting helpers group thousands, sign P&L and window history pages', as
   const empty = pageWindow([], 0, 10);
   assert.deepEqual(empty.items, []);
   assert.equal(empty.label, '0/0');
+});
+
+test('primary actions sit in the header and the four prose notes become one status card', async () => {
+  const rich = {
+    ...fakeState,
+    fx: { rate: 7.2345 },
+    benchmark: { symbol: 'AU9999', price: 850, returnPct: 8.1 },
+    factors: {
+      realYield: { value: 2.05, delta5d: -0.08, asOf: '2026-11-06', stale: false },
+      usdIndex: { value: 99.12, delta5d: -0.4, asOf: '2026-11-09', stale: true },
+    },
+    health: {
+      cycles: 50, candidateRate: 0, rejections: { '非交易时段': 8 },
+      signalCoverage: 0.45, bars: [{ symbol: 'usGOOGL', bars: 13 }], barsRequired: 52,
+    },
+  };
+  const api = await loadClient(rich);
+  const tree = renderPage(applyAndCapture(api));
+  const text = JSON.stringify(tree);
+
+  // 1) the three primary actions live in the header, next to the status pills
+  const head = findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-head'))[0];
+  assert.ok(head, 'header rendered');
+  const headText = JSON.stringify(head);
+  assert.ok(headText.includes('立即分析'), 'run action lives in the header');
+  assert.ok(headText.includes('立即复盘'), 'reflect action lives in the header');
+  assert.ok(headText.includes('暂停自动循环'), 'pause action lives in the header');
+  assert.ok(!headText.includes('下单由策略引擎'), 'disclaimer stays out of the header');
+
+  // 2) one status card replaces the four stacked prose lines
+  assert.ok(text.includes('引擎状态'), 'one status card');
+  for (const gone of ['宏观因子：', '运行健康（近', '买入持有基准：', '折人民币按汇率']) {
+    assert.ok(!text.includes(gone), `prose line removed: ${gone}`);
+  }
+  assert.ok(text.includes('汇率折算'), 'fx cell rendered');
+  assert.ok(text.includes('对比买入持有'), 'benchmark cell rendered');
+  assert.ok(text.includes('运行健康'), 'health cell rendered');
+  assert.ok(text.includes('宏观因子'), 'factor cell rendered');
+  assert.ok(text.includes('跑赢') || text.includes('落后'), 'verdict stated in words, not emoji');
+  assert.ok(!/[✅⚠️]/.test(text), 'no emoji verdict markers');
+
+  // 3) the disclaimer survives as a footer, and the 操作 card is gone
+  assert.ok(text.includes('下单由策略引擎自动执行'), 'disclaimer still present as footer');
+  const cardTitles = findTree(tree, n => typeof n.type === 'function' && n.props?.title)
+    .map(n => n.props.title);
+  assert.ok(!cardTitles.includes('操作'), 'no standalone 操作 card');
 });
