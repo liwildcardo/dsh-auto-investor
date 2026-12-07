@@ -799,3 +799,23 @@ test('tables scroll horizontally and history cards page like the rest', async ()
   assert.ok(!text.includes('共 17 笔'), 'no misleading total for trades');
   assert.ok(!text.includes('共 17 条'), 'no misleading total for news');
 });
+
+test('strategy params and accents read as plain language, not decoration', async () => {
+  const api = await loadClient(fakeState);
+  const tree = renderPage(applyAndCapture(api));
+  const text = JSON.stringify(tree);
+
+  assert.ok(text.includes('fast 5 / slow 20'), 'signal params de-JSONed');
+  assert.ok(!text.includes('{"fast"'), 'no raw JSON in the UI');
+  assert.ok(text.includes('trend'), 'signal id still shown');
+
+  const styleText = (findTree(tree, n => n.type === 'style')[0]?.children ?? []).join('');
+  // Semantic colours are reserved for real state; structure uses brand/neutral.
+  assert.ok(!styleText.includes('.ai-acc-amber'), 'warn accent no longer used as decoration');
+  assert.ok(!styleText.includes('.ai-acc-red'), 'error accent no longer used as decoration');
+  // The title steps back so the money is the largest thing on the page.
+  assert.ok(/\.ai-kpi\.hero \.v[^}]*font-size:\s*26px/.test(styleText),
+    'total assets is the hero figure');
+  assert.ok(/\.ai-title \{[^}]*font-size:\s*18px/.test(styleText),
+    'page title no longer competes with the figures');
+});

@@ -54,6 +54,18 @@ window.__ModuleLoader__.load({
     };
 
     /**
+     * Signal parameters as words: `fast 5 / slow 20` instead of the JSON blob
+     * that used to be shown. The signal id stays in the caller's label.
+     */
+    const paramText = (params) => {
+      const entries = Object.entries(params ?? {});
+      if (!entries.length) return '默认参数';
+      return entries
+        .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('/') : String(v)}`)
+        .join(' / ');
+    };
+
+    /**
      * Page through a history list by index-from-end (0 = newest).
      * Used by the 策略版本 / 复盘记录 pagers so the newest entry stays the
      * default while older records remain reachable.
@@ -116,7 +128,7 @@ window.__ModuleLoader__.load({
         line-height: 1.55; display: flex; flex-direction: column; gap: 18px; max-width: 1080px; }
       .ai-head { display: flex; align-items: flex-start; justify-content: space-between;
         gap: 16px; flex-wrap: wrap; }
-      .ai-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .2px;
+      .ai-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: .2px;
         display: flex; align-items: center; gap: 10px; }
       .ai-sub { color: var(--dsw-alias-label-secondary); font-size: 12px; margin-top: 4px; }
       .ai-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -155,10 +167,12 @@ window.__ModuleLoader__.load({
       .ai-kpi.brand::before { background: var(--dsw-alias-brand-primary); }
       .ai-kpi.up::before, .ai-kpi.ai-up::before { background: var(--dsw-alias-state-success-primary); }
       .ai-kpi.down::before, .ai-kpi.ai-down::before { background: var(--dsw-alias-state-error-primary); }
-      .ai-kpi .k { font-size: 11px; color: var(--dsw-alias-label-secondary); letter-spacing: .3px; }
+      .ai-kpi .k { font-size: 11.5px; color: var(--dsw-alias-label-secondary); letter-spacing: .3px; }
       .ai-kpi .v { margin-top: 4px; font-size: 21px; font-weight: 700;
         font-variant-numeric: tabular-nums; }
-      .ai-kpi .s { margin-top: 2px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+      /* 总资产 is the one figure the page exists for: largest type on screen. */
+      .ai-kpi.hero .v { font-size: 26px; }
+      .ai-kpi .s { margin-top: 2px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 
       .ai-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: start; }
       @media (max-width: 900px) { .ai-grid { grid-template-columns: 1fr; } }
@@ -191,12 +205,10 @@ window.__ModuleLoader__.load({
       .ai-foot { font-size: 11.5px; line-height: 1.6;
         color: var(--dsw-alias-label-secondary); }
 
+      /* Structure gets brand/neutral only. Success/error/warn are reserved
+         for real state — a red heading on 复盘记录 read as an alarm. */
       .ai-acc-brand  .ai-sec { color: var(--dsw-alias-brand-primary); }
       .ai-acc-brand  .ai-bar  { background: var(--dsw-alias-brand-primary); }
-      .ai-acc-amber  .ai-sec { color: var(--dsw-alias-state-warn-primary); }
-      .ai-acc-amber  .ai-bar  { background: var(--dsw-alias-state-warn-primary); }
-      .ai-acc-red    .ai-sec { color: var(--dsw-alias-state-error-primary); }
-      .ai-acc-red    .ai-bar  { background: var(--dsw-alias-state-error-primary); }
       .ai-acc-grey   .ai-sec { color: var(--dsw-alias-label-secondary); }
       .ai-acc-grey   .ai-bar  { background: var(--dsw-alias-state-idle-primary); }
 
@@ -301,11 +313,12 @@ window.__ModuleLoader__.load({
       .ai-news a { color: var(--dsw-alias-label-primary); text-decoration: none; font-weight: 500; }
       .ai-news a:hover { color: var(--dsw-alias-brand-primary); }
       .ai-chip { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 99px;
-        font-size: 10.5px; color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px; color: var(--dsw-alias-label-secondary);
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
-      .ai-src { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .ai-src { color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
 
-      .ai-note { color: var(--dsw-alias-label-secondary); font-size: 11.5px; margin-top: 8px; }
+      /* 12px is the floor for Chinese body copy; 10.5px was unreadable. */
+      .ai-note { color: var(--dsw-alias-label-secondary); font-size: 12px; margin-top: 8px; }
       .ai-pager { display: flex; align-items: center; justify-content: flex-end;
         gap: 8px; margin-top: 10px; }
       /* 32×28 keeps the pager above the comfortable-tap floor; the glyphs
@@ -733,7 +746,7 @@ window.__ModuleLoader__.load({
           noticeEl));
 
       const kpis = h('div', { className: 'ai-kpis' },
-        kpi('总资产', fmt(snap.totalValue), 'brand', fx ? `≈ ¥${fmt(snap.totalValue * fx)}` : null),
+        kpi('总资产', fmt(snap.totalValue), 'brand hero', fx ? `≈ ¥${fmt(snap.totalValue * fx)}` : null),
         kpi('现金', fmt(snap.cash), null, fx ? `≈ ¥${fmt(snap.cash * fx)}` : null),
         kpi('持仓市值', fmt(snap.positionsValue), null, `${positions.length} 个持仓`),
         kpi('今日收益', fmt(snap.todayPnl), pnlClass(snap.todayPnl),
@@ -842,7 +855,7 @@ window.__ModuleLoader__.load({
 
       const signals = (strat.signals ?? []).map(s => h('div', { key: s.id, className: 'ai-strat-cell' },
         h('span', { className: 'k' }, `${s.id} · 权重 ${s.weight ?? 1}`),
-        h('span', { className: 'v' }, JSON.stringify(s.params ?? {}))));
+        h('span', { className: 'v' }, paramText(s.params))));
 
       // Reflection body: explain failures instead of blank lines, and tell a
       // legacy entry (no llmFailed flag) apart from a silent empty critique.
@@ -971,7 +984,7 @@ window.__ModuleLoader__.load({
           ])),
 
         h('div', { className: 'ai-grid' },
-          card('amber', '策略版本', h('span', { className: 'ai-src' }, `v${cur.id ?? '-'} / 共 ${(state.versions ?? []).length} 个`), [
+          card('grey', '策略版本', h('span', { className: 'ai-src' }, `v${cur.id ?? '-'} / 共 ${(state.versions ?? []).length} 个`), [
             riskLine,
             h('div', { className: 'ai-strat-grid' }, signals),
             cur.critique
@@ -981,7 +994,7 @@ window.__ModuleLoader__.load({
               ? pager(verPage, () => setVerIdx(verPage.pos + 1), () => setVerIdx(verPage.pos - 1))
               : null,
           ]),
-          card('red', '复盘记录', h('span', { className: 'ai-src' }, `共 ${(state.reflections ?? []).length} 次`), [
+          card('grey', '复盘记录', h('span', { className: 'ai-src' }, `共 ${(state.reflections ?? []).length} 次`), [
             (state.reflections ?? []).length === 0
               ? h('div', { className: 'ai-empty' }, '暂无复盘')
               : h('ul', { className: 'ai-news' }, reflections),
