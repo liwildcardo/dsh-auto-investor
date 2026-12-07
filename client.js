@@ -50,7 +50,11 @@ window.__ModuleLoader__.load({
     const actionErr = (msg) => {
       const raw = String(msg ?? '').trim();
       const m = /^http\s+(\d+)$/i.exec(raw);
-      return m ? `操作失败（HTTP ${m[1]}）` : (raw || '操作失败');
+      if (m) return `操作失败（HTTP ${m[1]}）`;
+      // A transport failure is the same class of chatter loadErrBrief hides:
+      // `Failed to fetch` is not something a reader can act on.
+      if (/fetch|network|econn|etimedout|timeout/i.test(raw)) return '操作失败（连接异常）';
+      return raw || '操作失败';
     };
 
     /**
@@ -98,6 +102,9 @@ window.__ModuleLoader__.load({
       const start = Math.max(0, end - size);
       return {
         items: arr.slice(start, end),
+        // The CLAMPED page: callers must page from this, not from the raw
+        // index, or an enabled control can leave the window where it is.
+        page,
         label: total ? `${pages - page}/${pages}` : '0/0',
         canOlder: page < pages - 1,
         canNewer: page > 0,
@@ -197,8 +204,10 @@ window.__ModuleLoader__.load({
         font-variant-numeric: tabular-nums; line-height: 1.4; }
       .ai-status-cell .s { margin-top: 3px; font-size: 11.5px; line-height: 1.55;
         color: var(--dsw-alias-label-secondary); }
-      /* The wide cell holds chips, not a figure: drop the display sizing. */
-      .ai-status-cell.wide .v { font-size: 12px; font-weight: 400; margin-top: 6px; }
+      /* The wide cell holds chips, not a figure: drop the display sizing.
+         Direct-child only — a descendant selector would leak 12px/400 onto
+         the chip's own .v spans and make them differ from every other chip. */
+      .ai-status-cell.wide > .v { font-size: 12px; font-weight: 400; margin-top: 6px; }
       .ai-factor-chips { display: flex; flex-wrap: wrap; gap: 8px; }
       .ai-strat-cell .stale { color: var(--dsw-alias-state-warn-primary);
         font-weight: 700; }
@@ -257,8 +266,10 @@ window.__ModuleLoader__.load({
       .ai-axis { position: absolute; inset: 0; pointer-events: none;
         font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary);
         font-variant-numeric: tabular-nums; }
-      .ai-axis .price { position: absolute; left: 0; width: 46px;
-        text-align: right; transform: translateY(-50%); }
+      /* Full gutter width: a 4-digit price (4,800.00) must not wrap, and
+         right-aligning against the gutter keeps the labels off the line. */
+      .ai-axis .price { position: absolute; left: 0; width: 54px;
+        text-align: right; white-space: nowrap; transform: translateY(-50%); }
       .ai-axis .time { position: absolute; bottom: 0; }
       .ai-axis .time.start { left: 54px; }
       .ai-axis .time.end { right: 0; }
@@ -486,6 +497,9 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
+      // Which operation is in flight. One boolean cannot say it: without this
+      // a pool edit made all three header buttons claim an analysis running.
+      const [busyKind, setBusyKind] = React.useState(null);
       const [chartSym, setChartSym] = React.useState(() => readChartSym(productId));
       const [wlQuery, setWlQuery] = React.useState('');
       const [wlResults, setWlResults] = React.useState(null);
@@ -535,6 +549,7 @@ window.__ModuleLoader__.load({
 
       const act = async (kind) => {
         setBusy(true);
+        setBusyKind(kind);
         setNotice(null);
         let succeeded = false;
         try {
@@ -557,6 +572,7 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'err', text: actionErr(e?.message) });
         } finally {
           setBusy(false);
+          setBusyKind(null);
         }
         // Refresh on its own: a failed refresh must not overwrite the result
         // the user just earned (the 10s poll recovers anyway).
@@ -565,6 +581,7 @@ window.__ModuleLoader__.load({
 
       const watchlistMutate = async (body) => {
         setBusy(true);
+        setBusyKind('watchlist');
         setNotice(null);
         let succeeded = false;
         try {
@@ -581,6 +598,7 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'err', text: actionErr(e?.message) });
         } finally {
           setBusy(false);
+          setBusyKind(null);
         }
         if (succeeded) { try { await reload(); } catch { /* non-fatal */ } }
       };
@@ -695,15 +713,22 @@ window.__ModuleLoader__.load({
         }, notice?.text ?? String(notice ?? ''))
         : null;
 
+      // Only the button whose operation is running reports progress; the
+      // others are merely disabled. A pool edit runs none of these, so none
+      // may claim otherwise.
+      const onRun = busy && busyKind === 'run';
+      const onReflect = busy && busyKind === 'reflect';
+      const onToggle = busy && (busyKind === 'pause' || busyKind === 'resume');
+
       const actions = h('div', { className: 'ai-actions' },
         h('button', { className: 'ai-btn primary', disabled: busy, onClick: () => act('run') },
-          busy ? '分析中…' : '立即分析'),
+          onRun ? '分析中…' : '立即分析'),
         h('button', { className: 'ai-btn', disabled: busy, onClick: () => act('reflect') },
-          busy ? '复盘中…' : '立即复盘'),
+          onReflect ? '复盘中…' : '立即复盘'),
         h('button', {
           className: 'ai-btn', disabled: busy,
           onClick: () => act(state.paused ? 'resume' : 'pause'),
-        }, busy ? '处理中…' : (state.paused ? '恢复自动循环' : '暂停自动循环')));
+        }, onToggle ? '处理中…' : (state.paused ? '恢复自动循环' : '暂停自动循环')));
 
       const header = h('div', { className: 'ai-head' },
         h('div', null,
@@ -722,10 +747,12 @@ window.__ModuleLoader__.load({
         kpi('总资产', fmt(snap.totalValue), 'brand hero', fx ? `≈ ¥${fmt(snap.totalValue * fx)}` : null),
         kpi('现金', fmt(snap.cash), null, fx ? `≈ ¥${fmt(snap.cash * fx)}` : null),
         kpi('持仓市值', fmt(snap.positionsValue), null, `${positions.length} 个持仓`),
-        kpi('今日收益', fmt(snap.todayPnl), pnlClass(snap.todayPnl),
-          fx ? `≈ ¥${fmt(snap.todayPnl * fx)}` : null),
-        kpi('累计收益', fmt(snap.totalPnl), pnlClass(snap.totalPnl),
-          `已实现 ${fmt(snap.realizedPnl)}`));
+        // Balances stay unsigned; P&L always carries its sign, so the same
+        // figure reads the same in the KPI, the table and the dock.
+        kpi('今日收益', signed(snap.todayPnl), pnlClass(snap.todayPnl),
+          fx ? `≈ ¥${signed(snap.todayPnl * fx)}` : null),
+        kpi('累计收益', signed(snap.totalPnl), pnlClass(snap.totalPnl),
+          `已实现 ${signed(snap.realizedPnl)}`));
 
       // ---- 引擎状态: the four former prose lines, now one card of cells ----
       // Each cell is label / value / detail. Detail strings stay whole so a
@@ -750,8 +777,11 @@ window.__ModuleLoader__.load({
         const initial = snap.totalValue - snap.totalPnl || 1;
         const stratPct = (snap.totalPnl / initial) * 100;
         const better = stratPct >= bench.returnPct;
+        // Design §4.2: both the amount and the percentage — the percentage
+        // alone hides how much the strategy actually moved.
         statusCells.push(statusCell('对比买入持有',
-          h('span', { className: pnlClass(stratPct) }, `${signed(stratPct)}%`),
+          h('span', { className: pnlClass(stratPct) },
+            `${signed(snap.totalPnl)} (${signed(stratPct)}%)`),
           h('span', null,
             `买入持有 ${signed(bench.returnPct)}% · `,
             h('span', { className: pnlClass(better ? 1 : -1) }, better ? '跑赢' : '落后'))));
@@ -824,7 +854,7 @@ window.__ModuleLoader__.load({
         h('td', { className: 'num' }, fmtQty(pos.qty)),
         h('td', { className: 'num' }, fmt(pos.costAvg)),
         h('td', { className: 'num' }, fmt(pos.price)),
-        h('td', { className: `num ${pnlClass(pos.pnl)}` }, fmt(pos.pnl))));
+        h('td', { className: `num ${pnlClass(pos.pnl)}` }, signed(pos.pnl))));
 
       const signals = (strat.signals ?? []).map(s => h('div', { key: s.id, className: 'ai-strat-cell' },
         h('span', { className: 'k' }, `${s.id} · 权重 ${s.weight ?? 1}`),
@@ -848,7 +878,7 @@ window.__ModuleLoader__.load({
       // stays in the API.
       const reflections = [reflPage.item].filter(Boolean).map((r, i) => h('li', { key: i },
         h('div', null,
-          h('span', { className: 'ai-src' }, new Date(r.ts).toLocaleString('zh-CN')),
+          h('span', { className: 'ai-src' }, fmtWhen(r.ts)),
           h('span', { className: 'ai-chip' },
             r.trigger === 'loss' ? '亏损触发'
               : r.trigger === 'periodic' ? '定期复盘'
@@ -884,7 +914,8 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'ai-plan' },
           h('span', null, h('span', { className: 'k' }, '止损 '), `${strat.risk.stopLossPct ?? '-'}%`),
           h('span', null, h('span', { className: 'k' }, '止盈 '), `${strat.risk.takeProfitPct ?? '-'}%`),
-          h('span', null, h('span', { className: 'k' }, '单笔 '), String(strat.risk.perTrade ?? '-')),
+          h('span', null, h('span', { className: 'k' }, '单笔 '),
+            strat.risk.perTrade == null ? '-' : fmt(strat.risk.perTrade)),
           h('span', null, h('span', { className: 'k' }, '单标的 '), `${strat.risk.perSymbolPct ?? '-'}%`))
         : null;
 
@@ -982,7 +1013,9 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'ai-empty' }, '暂无成交')
               : table(['时间', '方向', '标的', '名称', '价格', '金额'], trades, '交易记录'),
             (state.trades ?? []).length > 10
-              ? pager(tradePage, () => setTradeIdx(tradeIdx + 1), () => setTradeIdx(tradeIdx - 1))
+              ? pager(tradePage,
+                () => setTradeIdx(tradePage.page + 1),
+                () => setTradeIdx(tradePage.page - 1))
               : null,
           ]),
           card('grey', '最新资讯', h('span', { className: 'ai-src' }, `最近 ${(state.news ?? []).length} 条`), [
@@ -990,7 +1023,9 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'ai-empty' }, '暂无相关资讯')
               : h('ul', { className: 'ai-news' }, news),
             (state.news ?? []).length > 8
-              ? pager(newsPage, () => setNewsIdx(newsIdx + 1), () => setNewsIdx(newsIdx - 1))
+              ? pager(newsPage,
+                () => setNewsIdx(newsPage.page + 1),
+                () => setNewsIdx(newsPage.page - 1))
               : null,
           ])),
 
@@ -1099,6 +1134,7 @@ window.__ModuleLoader__.load({
       fmt,
       signed,
       fmtWhen,
+      actionErr,
       stateCache,
       inject: ['slots', 'locale'],
       apply(ctx) {

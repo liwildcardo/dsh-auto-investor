@@ -653,18 +653,19 @@ test('action feedback separates success from failure and announces itself', asyn
   const errEl = noticeAt('ai-notice');
   assert.match(String(errEl.props.className), /\berr\b/, 'error class applied');
 
-  // While an action runs, the buttons say so instead of just dimming.
+  // While an action runs, the button that was pressed says so instead of
+  // just dimming. busyKind names which one — see the busy-labels test.
   hookState[dataSlot + 3] = true; // busy
+  hookState[dataSlot + 4] = 'run'; // busyKind
   const labels = findTree(renderPage(reg), n => n.type === 'button')
     .map(b => (Array.isArray(b.children) ? b.children : [b.children])
       .filter(c => typeof c === 'string').join(''));
   assert.ok(labels.includes('分析中…'), 'run button shows progress');
-  assert.ok(labels.includes('复盘中…'), 'reflect button shows progress');
-  assert.ok(labels.includes('处理中…'), 'pause button shows progress');
   assert.ok(!labels.includes('立即分析'), 'idle label hidden while busy');
 
   hookState[dataSlot + 2] = null;
   hookState[dataSlot + 3] = false;
+  hookState[dataSlot + 4] = null;
 });
 
 test('error frame offers a retry and never shows raw fetch chatter', async () => {
@@ -852,4 +853,210 @@ test('dead components are gone, a warm product cache paints immediately, strip l
   assert.ok(itemText.includes('累计'), 'strip states which P&L it shows');
   assert.ok(/\+\d/.test(itemText), 'strip P&L carries an explicit sign');
   assert.ok(!JSON.stringify(stripTree).includes('🪙'), 'no decorative emoji in the dock');
+});
+
+test('every P&L figure carries an explicit sign, wherever it appears', async () => {
+  const state = {
+    ...fakeState,
+    fx: { rate: 7.2 },
+    snapshot: {
+      ...fakeState.snapshot,
+      todayPnl: 3.2,
+      totalPnl: 12.52,
+      realizedPnl: 0,
+      positions: [{
+        symbol: 'AU9999', qty: 2.34, costAvg: 870, price: 875.35,
+        value: 2048.32, pnl: 45.5, today: 3.2,
+      }],
+    },
+  };
+  const api = await loadClient(state);
+  const tree = renderPage(applyAndCapture(api));
+  const text = JSON.stringify(tree);
+
+  assert.ok(text.includes('+3.20'), 'today P&L signed in the KPI');
+  assert.ok(text.includes('+12.52'), 'cumulative P&L signed in the KPI');
+  assert.ok(text.includes('+45.50'), 'position P&L signed in the table');
+  assert.ok(text.includes('0.00'), 'zero realized P&L stays unsigned, not blank');
+  assert.ok(text.includes('¥+23.04'), 'the FX conversion of P&L is signed too');
+  // Balances are not P&L: a plus sign on them would be a claim, not a fact.
+  assert.ok(!text.includes('+100,848.32'), 'total assets is a balance, not a gain');
+
+  // The risk line's label and value are separate nodes, so scope the check.
+  const riskLine = findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-plan'))[0];
+  assert.ok(riskLine, 'risk line rendered');
+  assert.ok(JSON.stringify(riskLine).includes('5,000.00'),
+    'per-trade limit grouped like every other amount');
+});
+
+test('axis labels sit exactly on their gridlines and the loading frame is announced', async () => {
+  const api = await loadClient(fakeState);
+  const reg = applyAndCapture(api);
+  const tree = renderPage(reg);
+  const styleText = (findTree(tree, n => n.type === 'style')[0]?.children ?? []).join('');
+
+  // Without the gutter the labels overlap the line; without inset:0 the
+  // percentage positions resolve against the wrong box.
+  assert.ok(/\.ai-plot \{[^}]*padding-left:\s*54px/.test(styleText),
+    'plot reserves a label gutter');
+  assert.ok(/\.ai-axis \{[^}]*inset:\s*0/.test(styleText),
+    'axis layer matches the plot box exactly');
+  assert.ok(/\.ai-axis \.price \{[^}]*white-space:\s*nowrap/.test(styleText),
+    'a 4-digit price must not wrap in the gutter');
+
+  const sparkEl = findTree(tree, n => typeof n.type === 'function' && n.type.name === 'Sparkline')[0];
+  assert.ok(sparkEl, 'sparkline mounted');
+  const sparkTree = sparkEl.type(sparkEl.props);
+  const svg = findTree(sparkTree, n => n.type === 'svg')[0];
+  const axis = findTree(sparkTree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-axis'))[0];
+
+  // Each price label must land on the gridline it describes — the exact
+  // narrow-screen overlap failure mode Review Focus 5 names.
+  const gridY = findTree(svg, n => n.type === 'line'
+    && String(n.props?.className ?? '').includes('grid')).map(l => l.props.y1);
+  assert.equal(gridY.length, 3, 'three gridlines');
+  const priceTops = findTree(axis, n => n.type === 'span'
+    && String(n.props?.className ?? '').includes('price'))
+    .map(s => parseFloat(s.props.style.top));
+  assert.equal(priceTops.length, 3, 'three price labels');
+  gridY.forEach((y, i) => {
+    const expected = (y / 190) * 100;
+    assert.ok(Math.abs(priceTops[i] - expected) < 0.05,
+      `price label ${i} sits on its gridline (${priceTops[i]}% vs ${expected.toFixed(2)}%)`);
+    assert.ok(priceTops[i] > 0 && priceTops[i] < 100, `label ${i} stays inside the box`);
+  });
+
+  // The loading branch must announce itself with its own node, not the
+  // dashed "nothing here" box.
+  const dataSlot = hookState.findIndex(v => v === fakeState);
+  hookState[dataSlot] = null;
+  const loadingEl = findTree(renderPage(reg), n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-loading'))[0];
+  assert.ok(loadingEl, 'loading frame uses the loading node');
+  assert.equal(loadingEl.props.role, 'status', 'loading is announced');
+  assert.ok(JSON.stringify(loadingEl).includes('加载中'), 'loading text present');
+  hookState[dataSlot] = fakeState;
+});
+
+test('macro-factor chips keep the same sizing as every other chip', async () => {
+  const api = await loadClient({
+    ...fakeState,
+    factors: { realYield: { value: 2.05, delta5d: -0.08, asOf: '2026-11-06', stale: false } },
+  });
+  const styleText = (findTree(renderPage(applyAndCapture(api)), n => n.type === 'style')[0]?.children ?? []).join('');
+  // A descendant selector (0,3,0) beats .ai-strat-cell .v (0,2,0) and leaks
+  // display sizing onto the chip's inner spans; the direct-child combinator
+  // keeps it on the wrapper only.
+  assert.ok(/\.ai-status-cell\.wide > \.v/.test(styleText), 'wide cell scoped to its direct child');
+  assert.ok(!/\.ai-status-cell\.wide \.v/.test(styleText), 'no descendant leak onto chip internals');
+});
+
+test('benchmark cell states the absolute strategy result, per the design', async () => {
+  const api = await loadClient({
+    ...fakeState,
+    benchmark: { symbol: 'AU9999', price: 850, returnPct: 8.1 },
+    snapshot: { ...fakeState.snapshot, totalValue: 11000, totalPnl: 1000 },
+  });
+  const tree = renderPage(applyAndCapture(api));
+  const cell = findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-status-cell'))
+    .find(c => JSON.stringify(c).includes('对比买入持有'));
+  assert.ok(cell, 'benchmark cell rendered');
+  const cellText = JSON.stringify(cell);
+  assert.ok(cellText.includes('+1,000.00'), 'absolute strategy P&L shown in the cell');
+  assert.ok(cellText.includes('+10.00%'), 'and the percentage');
+  assert.ok(cellText.includes('买入持有 +8.10%'), 'benchmark percentage shown');
+});
+
+test('only the button that was pressed claims progress', async () => {
+  const api = await loadClient(fakeState);
+  const reg = applyAndCapture(api);
+  renderPage(reg);
+  const dataSlot = hookState.findIndex(v => v === fakeState);
+
+  const labelsOf = () => findTree(renderPage(reg), n => n.type === 'button')
+    .map(b => (Array.isArray(b.children) ? b.children : [b.children])
+      .filter(c => typeof c === 'string').join(''));
+
+  hookState[dataSlot + 3] = true;   // busy
+  hookState[dataSlot + 4] = 'run';  // busyKind
+  let labels = labelsOf();
+  assert.ok(labels.includes('分析中…'), 'run button reports progress');
+  assert.ok(labels.includes('立即复盘'), 'reflect button stays idle');
+  assert.ok(labels.includes('暂停自动循环'), 'pause button stays idle');
+
+  // A pool edit is not an analysis: no button may claim one is running.
+  hookState[dataSlot + 4] = 'watchlist';
+  labels = labelsOf();
+  assert.ok(!labels.includes('分析中…'), 'pool edit does not claim an analysis');
+  assert.ok(!labels.includes('复盘中…'), 'pool edit does not claim a reflection');
+  assert.ok(!labels.includes('处理中…'), 'pool edit does not claim a toggle');
+
+  hookState[dataSlot + 3] = false;
+  hookState[dataSlot + 4] = null;
+});
+
+test('an enabled pager control always moves the window', async () => {
+  const many = Array.from({ length: 17 }, (_, i) => ({
+    title: `新闻${i}`, url: 'http://x', source: 's',
+    ts: Date.now() - i * 60000, tsEstimated: false,
+  }));
+  // Keep the reference: loadClient injects THIS object, so identity lookup
+  // must use it rather than the module-level fakeState it was copied from.
+  const state = { ...fakeState, news: many };
+  const api = await loadClient(state);
+  const reg = applyAndCapture(api);
+  renderPage(reg);
+  const dataSlot = hookState.findIndex(v => v === state);
+
+  const labelOf = (tree) => findTree(tree, n => n.type === 'span'
+    && String(n.props?.className ?? '').includes('pg-label'))
+    .map(s => (Array.isArray(s.children) ? s.children : [s.children]).join(''));
+  const pagerByLabel = (tree, label) => findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-pager')
+    && (n.children ?? []).some(c => c?.type === 'span' && (c.children ?? [])[0] === label))[0];
+
+  // 17 items / 8 = 3 windows; page all the way back with ‹ (older).
+  let tree = renderPage(reg);
+  pagerByLabel(tree, '3/3').children[0].props.onClick();
+  tree = renderPage(reg);
+  pagerByLabel(tree, '2/3').children[0].props.onClick();
+  tree = renderPage(reg);
+  assert.ok(labelOf(tree).includes('1/3'), `paged to the oldest window (got ${labelOf(tree)})`);
+
+  // The feed refreshes shorter: the stored index now sits past the end.
+  hookState[dataSlot] = { ...hookState[dataSlot], news: many.slice(0, 9) };
+  tree = renderPage(reg);
+  const clamped = pagerByLabel(tree, '1/2');
+  assert.ok(clamped, 'window clamped to the shorter list');
+  assert.equal(clamped.children[2].props.disabled, false, 'newer control enabled');
+
+  clamped.children[2].props.onClick();
+  tree = renderPage(reg);
+  assert.ok(labelOf(tree).includes('2/2'),
+    `newer control actually moves the window (got ${labelOf(tree)})`);
+});
+
+test('action failures are phrased, never raw fetch chatter', async () => {
+  const api = await loadClient();
+  const { actionErr } = api;
+  assert.equal(actionErr('http 503'), '操作失败（HTTP 503）');
+  assert.equal(actionErr('Failed to fetch'), '操作失败（连接异常）');
+  assert.equal(actionErr('TypeError: Failed to fetch'), '操作失败（连接异常）');
+  assert.equal(actionErr('connect ETIMEDOUT'), '操作失败（连接异常）');
+  assert.equal(actionErr('交易时段未开放'), '交易时段未开放', 'a server reason passes through');
+  assert.equal(actionErr(''), '操作失败');
+});
+
+test('reflection rows use the same compact timestamp as trades', async () => {
+  const api = await loadClient({
+    ...fakeState,
+    reflections: [{ ts: Date.UTC(2026, 11, 7, 7, 5), trigger: 'periodic', critique: '结论' }],
+  });
+  const text = JSON.stringify(renderPage(applyAndCapture(api)));
+  // Two date formats on one page is the same defect as two number formats.
+  assert.ok(text.includes('12-07 15:05'), 'compact Asia/Shanghai stamp');
+  assert.ok(!/\d{4}\/\d{1,2}\/\d{1,2}/.test(text), 'no locale-dependent full date');
 });
