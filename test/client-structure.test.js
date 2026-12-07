@@ -688,3 +688,48 @@ test('error frame offers a retry and never shows raw fetch chatter', async () =>
 
   hookState[dataSlot + 1] = null;
 });
+
+test('interactive controls are reachable by keyboard and screen reader', async () => {
+  const state = {
+    ...fakeStockState,
+    versions: [
+      { id: 7, strategy: { signals: [], risk: {} }, critique: 'V7结论' },
+      { id: 8, strategy: { signals: [], risk: {} }, critique: 'V8结论' },
+    ],
+    currentVersion: { id: 8, strategy: { signals: [], risk: {} }, critique: 'V8结论' },
+    reflections: [
+      { ts: 1, trigger: 'periodic', critique: '旧结论' },
+      { ts: 2, trigger: 'periodic', critique: '新结论' },
+    ],
+  };
+  const api = await loadClient(state);
+  const tree = renderPage(applyAndCapture(api));
+
+  // Every interactive selector carries a visible focus ring: colour alone
+  // never tells a keyboard user where they are.
+  const styleText = (findTree(tree, n => n.type === 'style')[0]?.children ?? []).join('');
+  for (const sel of ['.ai-btn', '.ai-tab', '.ai-pager .pg-btn', '.ai-chip-x']) {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.ok(new RegExp(`${esc}[^}]*:focus-visible`).test(styleText),
+      `${sel} has a focus-visible ring`);
+  }
+
+  // The ‹ › glyphs mean nothing to a screen reader, so each control is named.
+  const pagers = findTree(tree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-pager'));
+  assert.ok(pagers.length >= 2, 'both history pagers rendered');
+  for (const pg of pagers) {
+    const btns = pg.children.filter(c => c?.type === 'button');
+    assert.equal(btns.length, 2, 'pager is older · label · newer');
+    assert.equal(btns[0].props['aria-label'], '上一条', 'older control labelled');
+    assert.equal(btns[1].props['aria-label'], '下一条', 'newer control labelled');
+  }
+
+  const ths = findTree(tree, n => n.type === 'th');
+  assert.ok(ths.length > 0, 'table headers rendered');
+  assert.ok(ths.every(th => th.props.scope === 'col'), 'every header cell is scoped');
+
+  const inputs = findTree(tree, n => n.type === 'input');
+  assert.ok(inputs.length >= 1, 'search input rendered');
+  assert.ok(inputs.every(i => typeof i.props['aria-label'] === 'string'), 'inputs labelled');
+});

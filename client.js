@@ -264,6 +264,12 @@ window.__ModuleLoader__.load({
         border-color: var(--dsw-alias-brand-primary);
         color: var(--dsw-alias-label-primary-foreground, #fff); }
       .ai-btn.primary:hover { opacity: .9; color: var(--dsw-alias-label-primary-foreground, #fff); }
+      /* One ring for every control: a keyboard user must always see where
+         they are, and colour alone cannot say it. */
+      .ai-btn:focus-visible, .ai-tab:focus-visible, .ai-pager .pg-btn:focus-visible,
+      .ai-chip-x:focus-visible, .ai-input:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: 2px; }
 
       .ai-badge { display: inline-block; padding: 1px 9px; border-radius: 99px; font-size: 11px;
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
@@ -285,9 +291,11 @@ window.__ModuleLoader__.load({
       .ai-note { color: var(--dsw-alias-label-secondary); font-size: 11.5px; margin-top: 8px; }
       .ai-pager { display: flex; align-items: center; justify-content: flex-end;
         gap: 8px; margin-top: 10px; }
-      .ai-pager .pg-btn { width: 26px; height: 24px; padding: 0; border-radius: 7px;
+      /* 32×28 keeps the pager above the comfortable-tap floor; the glyphs
+         themselves are named via aria-label. */
+      .ai-pager .pg-btn { width: 32px; height: 28px; padding: 0; border-radius: 7px;
         border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
-        color: var(--dsw-alias-label-primary); cursor: pointer; font-size: 13px; line-height: 1; }
+        color: var(--dsw-alias-label-primary); cursor: pointer; font-size: 14px; line-height: 1; }
       .ai-pager .pg-btn:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary);
         color: var(--dsw-alias-brand-primary); }
       .ai-pager .pg-btn:disabled { opacity: .35; cursor: default; }
@@ -622,7 +630,7 @@ window.__ModuleLoader__.load({
         }));
         return h('table', { className: 'ai-table' },
           h('thead', null, h('tr', null, head.map((x, i) =>
-            h('th', { key: x, className: numCol[i] ? 'num' : null }, x)))),
+            h('th', { key: x, className: numCol[i] ? 'num' : null, scope: 'col' }, x)))),
           h('tbody', null, rows));
       };
       const card = (accent, title, right, children) => h('div', { className: `ai-card ai-acc-${accent}` },
@@ -630,9 +638,15 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ai-body' }, ...children));
       // History pager: ‹ older · n/total · › newer (pos 0 = newest).
       const pager = (page, setIdx) => h('div', { className: 'ai-pager' },
-        h('button', { className: 'pg-btn', type: 'button', disabled: !page.canOlder, onClick: () => setIdx(page.pos + 1) }, '‹'),
-        h('span', { className: 'pg-label' }, page.label),
-        h('button', { className: 'pg-btn', type: 'button', disabled: !page.canNewer, onClick: () => setIdx(page.pos - 1) }, '›'));
+        h('button', {
+          className: 'pg-btn', type: 'button', 'aria-label': '上一条',
+          disabled: !page.canOlder, onClick: () => setIdx(page.pos + 1),
+        }, '‹'),
+        h('span', { className: 'pg-label', 'aria-live': 'polite' }, page.label),
+        h('button', {
+          className: 'pg-btn', type: 'button', 'aria-label': '下一条',
+          disabled: !page.canNewer, onClick: () => setIdx(page.pos - 1),
+        }, '›'));
       const pill = (cls, text) => h('span', { className: `ai-pill${cls ? ` ${cls}` : ''}` },
         h('span', { className: 'dot' }), text);
       const kpi = (label, value, cls, sub) => h('div', { className: `ai-kpi${cls ? ` ${cls}` : ''}` },
@@ -847,6 +861,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ai-wl-search' },
             h('input', {
               className: 'ai-input',
+              'aria-label': '搜索自选标的',
               placeholder: '搜索代码或名称，如 00700 / 腾讯',
               value: wlQuery,
               onChange: (e) => setWlQuery(e.target.value),
@@ -877,6 +892,7 @@ window.__ModuleLoader__.load({
                 className: 'ai-chip-x',
                 disabled: busy,
                 title: '移出自选池',
+                'aria-label': `移出 ${w.name}`,
                 onClick: () => watchlistMutate({ action: 'remove', symbol: w.symbol }),
               }, '×')))),
           h('button', { className: 'ai-btn', disabled: busy, onClick: () => watchlistMutate({ action: 'reset' }) }, '恢复默认池'),
