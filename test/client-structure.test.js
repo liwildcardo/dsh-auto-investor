@@ -622,3 +622,69 @@ test('primary actions sit in the header and the four prose notes become one stat
     .map(n => n.props.title);
   assert.ok(!cardTitles.includes('操作'), 'no standalone 操作 card');
 });
+
+test('action feedback separates success from failure and announces itself', async () => {
+  const api = await loadClient(fakeState);
+  const reg = applyAndCapture(api);
+  renderPage(reg);
+  const dataSlot = hookState.findIndex(v => v === fakeState);
+  assert.ok(dataSlot >= 0, 'data slot located');
+
+  const styleText = (findTree(renderPage(reg), n => n.type === 'style')[0]?.children ?? []).join('');
+  assert.ok(/\.ai-notice\.ok[^}]*--dsw-alias-state-success-primary/.test(styleText),
+    'ok notice uses the success token');
+  assert.ok(/\.ai-notice\.err[^}]*--dsw-alias-state-error-primary/.test(styleText),
+    'err notice uses the error token');
+
+  const noticeAt = (cls) => findTree(renderPage(reg), n => n.type === 'div'
+    && String(n.props?.className ?? '').includes(cls))[0];
+
+  // A successful action is announced politely and states what happened.
+  hookState[dataSlot + 2] = { kind: 'ok', text: '分析完成：买入' };
+  const okEl = noticeAt('ai-notice');
+  assert.ok(okEl, 'notice rendered');
+  assert.equal(okEl.props.role, 'status', 'announced as a status');
+  assert.equal(okEl.props['aria-live'], 'polite', 'polite live region');
+  assert.ok(JSON.stringify(okEl).includes('分析完成：买入'), 'success text shown');
+  assert.match(String(okEl.props.className), /\bok\b/, 'success class applied');
+
+  // A failure carries its own class so it cannot be mistaken for success.
+  hookState[dataSlot + 2] = { kind: 'err', text: '复盘失败：连接超时' };
+  const errEl = noticeAt('ai-notice');
+  assert.match(String(errEl.props.className), /\berr\b/, 'error class applied');
+
+  // While an action runs, the buttons say so instead of just dimming.
+  hookState[dataSlot + 3] = true; // busy
+  const labels = findTree(renderPage(reg), n => n.type === 'button')
+    .map(b => (Array.isArray(b.children) ? b.children : [b.children])
+      .filter(c => typeof c === 'string').join(''));
+  assert.ok(labels.includes('分析中…'), 'run button shows progress');
+  assert.ok(labels.includes('复盘中…'), 'reflect button shows progress');
+  assert.ok(labels.includes('处理中…'), 'pause button shows progress');
+  assert.ok(!labels.includes('立即分析'), 'idle label hidden while busy');
+
+  hookState[dataSlot + 2] = null;
+  hookState[dataSlot + 3] = false;
+});
+
+test('error frame offers a retry and never shows raw fetch chatter', async () => {
+  const api = await loadClient(fakeState);
+  const reg = applyAndCapture(api);
+  renderPage(reg);
+  const dataSlot = hookState.findIndex(v => v === fakeState);
+
+  hookState[dataSlot + 1] = 'state http 500';
+  const text = JSON.stringify(renderPage(reg));
+  assert.ok(text.includes('加载失败'), 'error copy present');
+  assert.ok(text.includes('HTTP 500'), 'the status code is kept, phrased for a reader');
+  assert.ok(text.includes('重试'), 'retry button present');
+  assert.ok(!text.includes('state http 500'), 'raw error string not shown to users');
+
+  // A disabled product must not offer a retry that cannot succeed.
+  hookState[dataSlot + 1] = 'unknown product';
+  const disabledText = JSON.stringify(renderPage(reg));
+  assert.ok(disabledText.includes('该产品未启用'), 'disabled product explained');
+  assert.ok(!disabledText.includes('重试'), 'no futile retry for a disabled product');
+
+  hookState[dataSlot + 1] = null;
+});

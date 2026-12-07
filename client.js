@@ -35,6 +35,25 @@ window.__ModuleLoader__.load({
     const pnlClass = (v) => (v > 0 ? 'ai-up' : v < 0 ? 'ai-down' : 'ai-flat');
 
     /**
+     * Load failures always read as one phrase — the raw `state http 500`
+     * string goes to the console, never to the screen.
+     */
+    const loadErrBrief = (msg) => {
+      const m = /http\s+(\d+)/i.exec(String(msg ?? ''));
+      return m ? `加载失败（HTTP ${m[1]}）` : '加载失败（连接异常）';
+    };
+    /**
+     * Action failures: a server-supplied reason is already written for a
+     * person and passes through; only our own synthetic `http NNN` needs
+     * rephrasing.
+     */
+    const actionErr = (msg) => {
+      const raw = String(msg ?? '').trim();
+      const m = /^http\s+(\d+)$/i.exec(raw);
+      return m ? `操作失败（HTTP ${m[1]}）` : (raw || '操作失败');
+    };
+
+    /**
      * Page through a history list by index-from-end (0 = newest).
      * Used by the 策略版本 / 复盘记录 pagers so the newest entry stays the
      * default while older records remain reachable.
@@ -115,8 +134,12 @@ window.__ModuleLoader__.load({
         gap: 10px; }
       .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
         justify-content: flex-end; }
-      .ai-notice { font-size: 12px; color: var(--dsw-alias-label-secondary);
-        text-align: right; }
+      /* Success and failure must never read the same: each carries its own
+         state token, and both announce politely via role="status". */
+      .ai-notice { font-size: 12px; font-weight: 600; text-align: right;
+        line-height: 1.5; }
+      .ai-notice.ok { color: var(--dsw-alias-state-success-primary); }
+      .ai-notice.err { color: var(--dsw-alias-state-error-primary); }
       @media (max-width: 700px) {
         .ai-head-right { align-items: stretch; }
         .ai-actions { justify-content: flex-start; }
@@ -185,6 +208,27 @@ window.__ModuleLoader__.load({
       .ai-empty { padding: 26px 12px; text-align: center; color: var(--dsw-alias-label-secondary);
         border: 1px dashed var(--dsw-alias-border-l2); border-radius: 10px;
         background: var(--dsw-alias-bg-layer-2); font-size: 12px; }
+
+      /* Loading and failure are not "empty": a dashed box says "nothing here".
+         Loading spins quietly; failure says what happened and offers a retry. */
+      .ai-loading { display: flex; align-items: center; justify-content: center;
+        gap: 8px; padding: 26px 12px; font-size: 12px;
+        color: var(--dsw-alias-label-secondary); }
+      .ai-loading::before { content: ''; width: 12px; height: 12px;
+        border-radius: 50%; border: 2px solid var(--dsw-alias-border-l2);
+        border-top-color: var(--dsw-alias-brand-primary);
+        animation: ai-spin .8s linear infinite; }
+      @keyframes ai-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .ai-loading::before { animation: none; }
+        .ai-btn, .ai-tab { transition: none; }
+      }
+      .ai-error { display: flex; flex-direction: column; align-items: center;
+        gap: 12px; padding: 26px 16px; text-align: center; border-radius: 10px;
+        border: 1px solid var(--dsw-alias-state-error-primary);
+        background: var(--dsw-alias-bg-layer-2); }
+      .ai-error .msg { font-size: 13px; font-weight: 600;
+        color: var(--dsw-alias-state-error-primary); }
 
       .ai-chart-wrap { position: relative; }
       .ai-chart { width: 100%; height: 190px; display: block; }
@@ -429,6 +473,9 @@ window.__ModuleLoader__.load({
       // (state=null loading frame vs loaded frame), or the view crashes black.
       const [verIdx, setVerIdx] = React.useState(0);
       const [reflIdx, setReflIdx] = React.useState(0);
+      // Re-fetch driver for the error frame's 重试 button. Kept LAST among the
+      // state hooks so the indices above never move.
+      const [reloadTick, setReloadTick] = React.useState(0);
 
       React.useEffect(() => {
         let alive = true;
@@ -437,19 +484,32 @@ window.__ModuleLoader__.load({
             const s = await fetchProductState(productId, chartSym);
             if (alive) { setState(s); setError(null); }
           } catch (e) {
-            if (alive) setError(String(e?.message ?? e));
+            const msg = String(e?.message ?? e);
+            // Console keeps the raw detail; the screen gets errBrief().
+            console.warn('[auto-investor] state load failed:', msg);
+            if (alive) setError(msg);
           }
         };
         load();
         const timer = setInterval(load, 10_000);
         return () => { alive = false; clearInterval(timer); };
-      }, [productId, chartSym]);
+      }, [productId, chartSym, reloadTick]);
+
+      // Feedback clears itself so a stale "分析完成" never reads as current.
+      React.useEffect(() => {
+        if (!notice) return undefined;
+        const t = setTimeout(() => setNotice(null), 6000);
+        return () => clearTimeout(t);
+      }, [notice]);
+
+      const retry = () => { setError(null); setReloadTick((t) => t + 1); };
 
       const reload = async () => setState(await fetchProductState(productId, chartSym));
 
       const act = async (kind) => {
         setBusy(true);
         setNotice(null);
+        let succeeded = false;
         try {
           const res = await fetch('/api/auto-investor/action', {
             method: 'POST',
@@ -459,20 +519,27 @@ window.__ModuleLoader__.load({
           const body = await res.json().catch(() => ({}));
           if (!res.ok || body.ok === false) throw new Error(body.reason ?? `http ${res.status}`);
           const r = body.result ?? {};
-          setNotice(kind === 'run'
-            ? `分析完成：${r.decision?.action ?? '-'}${r.rejection ? `（${r.rejection}）` : ''}`
-            : kind === 'reflect' ? `复盘完成${r.versionCreated ? '，已生成新版本' : ''}` : '已切换循环状态');
-          await reload();
+          setNotice({
+            kind: 'ok',
+            text: kind === 'run'
+              ? `分析完成：${r.decision?.action ?? '-'}${r.rejection ? `（${r.rejection}）` : ''}`
+              : kind === 'reflect' ? `复盘完成${r.versionCreated ? '，已生成新版本' : ''}` : '已切换循环状态',
+          });
+          succeeded = true;
         } catch (e) {
-          setNotice(String(e?.message ?? e));
+          setNotice({ kind: 'err', text: actionErr(e?.message) });
         } finally {
           setBusy(false);
         }
+        // Refresh on its own: a failed refresh must not overwrite the result
+        // the user just earned (the 10s poll recovers anyway).
+        if (succeeded) { try { await reload(); } catch { /* non-fatal */ } }
       };
 
       const watchlistMutate = async (body) => {
         setBusy(true);
         setNotice(null);
+        let succeeded = false;
         try {
           const res = await fetch('/api/auto-investor/watchlist/edit', {
             method: 'POST',
@@ -481,13 +548,14 @@ window.__ModuleLoader__.load({
           });
           const r = await res.json().catch(() => ({}));
           if (!res.ok || r.ok === false) throw new Error(r.error ?? r.reason ?? `http ${res.status}`);
-          setNotice(`自选池已更新（${r.watchlist.length} 只）`);
-          await reload();
+          setNotice({ kind: 'ok', text: `自选池已更新（${r.watchlist.length} 只）` });
+          succeeded = true;
         } catch (e) {
-          setNotice(String(e?.message ?? e));
+          setNotice({ kind: 'err', text: actionErr(e?.message) });
         } finally {
           setBusy(false);
         }
+        if (succeeded) { try { await reload(); } catch { /* non-fatal */ } }
       };
 
       const doSearch = async () => {
@@ -505,13 +573,15 @@ window.__ModuleLoader__.load({
       if (error) {
         const disabled = /unknown product|未启用/.test(error);
         return h('div', { className: 'ai-wrap' }, h('style', null, CSS),
-          h('div', { className: 'ai-empty' }, disabled
-            ? '该产品未启用（可在插件配置 products 中启用）'
-            : `加载失败：${error}`));
+          h('div', { className: 'ai-error', role: 'alert' },
+            h('div', { className: 'msg' },
+              disabled ? '该产品未启用（可在插件配置 products 中启用）' : loadErrBrief(error)),
+            // Retrying cannot enable a product, so only offer it when it helps.
+            disabled ? null : h('button', { className: 'ai-btn', onClick: retry }, '重试')));
       }
       if (!state) {
         return h('div', { className: 'ai-wrap' }, h('style', null, CSS),
-          h('div', { className: 'ai-empty' }, '加载中…'));
+          h('div', { className: 'ai-loading', role: 'status' }, '加载中…'));
       }
 
       const p = state.product ?? {};
@@ -572,17 +642,25 @@ window.__ModuleLoader__.load({
 
       // Feedback sits beside the buttons that caused it, not at the foot of
       // the page: the user is looking at the header when an action resolves.
+      // Success and failure must not look alike, and the message must be
+      // announced without stealing focus.
       const noticeEl = notice
-        ? h('div', { className: 'ai-notice' }, notice)
+        ? h('div', {
+          className: `ai-notice ${notice?.kind === 'err' ? 'err' : 'ok'}`,
+          role: 'status',
+          'aria-live': 'polite',
+        }, notice?.text ?? String(notice ?? ''))
         : null;
 
       const actions = h('div', { className: 'ai-actions' },
-        h('button', { className: 'ai-btn primary', disabled: busy, onClick: () => act('run') }, '立即分析'),
-        h('button', { className: 'ai-btn', disabled: busy, onClick: () => act('reflect') }, '立即复盘'),
+        h('button', { className: 'ai-btn primary', disabled: busy, onClick: () => act('run') },
+          busy ? '分析中…' : '立即分析'),
+        h('button', { className: 'ai-btn', disabled: busy, onClick: () => act('reflect') },
+          busy ? '复盘中…' : '立即复盘'),
         h('button', {
           className: 'ai-btn', disabled: busy,
           onClick: () => act(state.paused ? 'resume' : 'pause'),
-        }, state.paused ? '恢复自动循环' : '暂停自动循环'));
+        }, busy ? '处理中…' : (state.paused ? '恢复自动循环' : '暂停自动循环')));
 
       const header = h('div', { className: 'ai-head' },
         h('div', null,
