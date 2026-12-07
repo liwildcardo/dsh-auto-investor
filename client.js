@@ -231,7 +231,10 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-state-error-primary); }
 
       .ai-chart-wrap { position: relative; }
-      .ai-chart { width: 100%; height: 190px; display: block; }
+      /* The plot tracks the card's width (height from the viewBox ratio), so
+         there is no letterboxing and no fixed 190px band of dead space. */
+      .ai-plot { position: relative; padding-left: 54px; }
+      .ai-chart { width: 100%; height: auto; display: block; }
       .ai-chart .grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; }
       .ai-chart .axis-label { fill: var(--dsw-alias-label-secondary); font-size: 10px;
         font-variant-numeric: tabular-nums; }
@@ -239,6 +242,17 @@ window.__ModuleLoader__.load({
         stroke-linejoin: round; stroke-linecap: round; }
       .ai-chart .area { fill: currentColor; opacity: .10; }
       .ai-chart .last-dot { fill: currentColor; }
+
+      /* Axis labels at a fixed pixel size: they must not inherit the SVG's
+         viewBox scaling, which is what made them unreadable on narrow cards. */
+      .ai-axis { position: absolute; inset: 0; pointer-events: none;
+        font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary);
+        font-variant-numeric: tabular-nums; }
+      .ai-axis .price { position: absolute; left: 0; width: 46px;
+        text-align: right; transform: translateY(-50%); }
+      .ai-axis .time { position: absolute; bottom: 0; }
+      .ai-axis .time.start { left: 54px; }
+      .ai-axis .time.end { right: 0; }
 
       .ai-table { width: 100%; border-collapse: collapse; font-size: 12px; }
       .ai-table th { text-align: left; color: var(--dsw-alias-label-secondary);
@@ -446,24 +460,38 @@ window.__ModuleLoader__.load({
         return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
       };
       const up = lastP.price >= pts[0].price;
+      // Gridlines at 20/50/80% keep their labels clear of the plot edges; the
+      // note below carries the true min/max. Price at f is max − f·span.
+      const ticks = [0.2, 0.5, 0.8].map((f) => {
+        const y = padY + f * (hgt - padY * 2);
+        return { f, y, price: max - f * span, pct: (y / hgt) * 100 };
+      });
       return h('div', { className: 'ai-chart-wrap' },
-        // Three gridlines for orientation; labels show the range.
-        h('svg', {
-          viewBox: `0 0 ${w} ${hgt}`,
-          className: 'ai-chart',
-          style: { color: up ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' },
-        },
-        [0.25, 0.5, 0.75].map(f => h('line', {
-          key: f, className: 'grid', x1: padX, x2: w - padX,
-          y1: padY + f * (hgt - padY * 2), y2: padY + f * (hgt - padY * 2),
-        })),
-        h('path', { className: 'area', d: area }),
-        h('path', { className: 'line', d: line }),
-        h('circle', { className: 'last-dot', cx: xOf(pts.length - 1), cy: yOf(lastP.price), r: 3.5 }),
-        h('text', { className: 'axis-label', x: padX, y: padY - 6 }, `${fmt(min)}`),
-        h('text', { className: 'axis-label', x: w - padX, y: padY - 6, textAnchor: 'end' }, `${fmt(max)}`),
-        h('text', { className: 'axis-label', x: padX, y: hgt - 4 }, tOf(pts[0].ts)),
-        h('text', { className: 'axis-label', x: w - padX, y: hgt - 4, textAnchor: 'end' }, tOf(lastP.ts))),
+        h('div', { className: 'ai-plot' },
+          // Geometry only: no <text>, because viewBox units shrink with the
+          // card and a 10px label lands at ~5px on a phone.
+          h('svg', {
+            viewBox: `0 0 ${w} ${hgt}`,
+            className: 'ai-chart',
+            'aria-hidden': 'true',
+            style: { color: up ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' },
+          },
+          ticks.map(t => h('line', {
+            key: t.f, className: 'grid', x1: padX, x2: w - padX, y1: t.y, y2: t.y,
+          })),
+          h('path', { className: 'area', d: area }),
+          h('path', { className: 'line', d: line }),
+          h('circle', { className: 'last-dot', cx: xOf(pts.length - 1), cy: yOf(lastP.price), r: 3.5 })),
+          // Labels sit outside the SVG at a fixed pixel size, in a gutter the
+          // plot area is padded away from, so they never scale and never
+          // collide with the line.
+          h('div', { className: 'ai-axis' },
+            ticks.map(t => h('span', {
+              key: `p${t.f}`, className: 'price',
+              style: { top: `${t.pct.toFixed(2)}%` },
+            }, fmt(t.price))),
+            h('span', { className: 'time start' }, tOf(pts[0].ts)),
+            h('span', { className: 'time end' }, tOf(lastP.ts)))),
         h('div', { className: 'ai-note' },
           `${currency ?? ''} 最新 ${fmt(lastP.price)} · 区间 ${fmt(min)} ~ ${fmt(max)}`));
     }

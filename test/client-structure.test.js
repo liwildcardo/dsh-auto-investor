@@ -733,3 +733,36 @@ test('interactive controls are reachable by keyboard and screen reader', async (
   assert.ok(inputs.length >= 1, 'search input rendered');
   assert.ok(inputs.every(i => typeof i.props['aria-label'] === 'string'), 'inputs labelled');
 });
+
+test('sparkline keeps axis labels readable by moving them out of the scaled SVG', async () => {
+  const api = await loadClient(fakeState);
+  const tree = renderPage(applyAndCapture(api));
+  const styleText = (findTree(tree, n => n.type === 'style')[0]?.children ?? []).join('');
+
+  // viewBox text shrinks with the card; the box must instead track width.
+  assert.ok(/\.ai-chart \{[^}]*height:\s*auto/.test(styleText),
+    'chart scales with width instead of letterboxing in a fixed 190px box');
+
+  // findTree walks the element tree but never invokes function components,
+  // so Sparkline must be called explicitly to see what it renders.
+  const sparkEl = findTree(tree, n => typeof n.type === 'function' && n.type.name === 'Sparkline')[0];
+  assert.ok(sparkEl, 'sparkline mounted in the chart card');
+  const sparkTree = sparkEl.type(sparkEl.props);
+
+  const svg = findTree(sparkTree, n => n.type === 'svg')[0];
+  assert.ok(svg, 'svg rendered');
+  assert.equal(findTree(svg, n => n.type === 'text').length, 0,
+    'no <text> inside the scaling SVG');
+
+  const axis = findTree(sparkTree, n => n.type === 'div'
+    && String(n.props?.className ?? '').includes('ai-axis'))[0];
+  assert.ok(axis, 'HTML axis layer rendered');
+  const labels = findTree(axis, n => n.type === 'span')
+    .map(s => (Array.isArray(s.children) ? s.children : [s.children]).join(''));
+  assert.equal(labels.length, 5, 'three price ticks plus two time stamps');
+  assert.equal(labels.filter(l => /^\d{2}-\d{2} \d{2}:\d{2}$/.test(l)).length, 2,
+    'both ends of the window are stamped');
+  // Price ticks must be real prices from the series, not placeholders.
+  const prices = labels.filter(l => /^\d[\d,]*\.\d{2}$/.test(l));
+  assert.equal(prices.length, 3, 'three formatted price ticks');
+});
