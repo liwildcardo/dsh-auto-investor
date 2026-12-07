@@ -819,3 +819,37 @@ test('strategy params and accents read as plain language, not decoration', async
   assert.ok(/\.ai-title \{[^}]*font-size:\s*18px/.test(styleText),
     'page title no longer competes with the figures');
 });
+
+test('dead components are gone, a warm product cache paints immediately, strip labels its number', async () => {
+  const src = await import('node:fs')
+    .then(m => m.readFileSync(new URL('../client.js', import.meta.url), 'utf8'));
+  assert.ok(!/function Metric\(/.test(src), 'Metric removed');
+  assert.ok(!/function Chart\(/.test(src), 'Chart removed');
+  assert.ok(!/ai-metric/.test(src), 'no orphan metric markup or CSS');
+  assert.ok(!/ai-mono/.test(src), 'no orphan mono class');
+  assert.ok(/stateCache/.test(src), 'per-product state cache exists');
+
+  // `key: active` remounts the dashboard on every product switch; a warm
+  // cache must paint on the first frame instead of flashing 加载中…
+  const api = await loadClient(); // no fakeState: nothing to mis-inject
+  const reg = applyAndCapture(api);
+  api.stateCache.set('gold', {
+    ...fakeState,
+    product: { id: 'gold', name: '缓存黄金', currency: 'CNY', unit: 'gram', kind: 'single' },
+  });
+  const cachedText = JSON.stringify(renderPage(reg));
+  assert.ok(cachedText.includes('缓存黄金'), 'cached state paints before any fetch');
+  assert.ok(!cachedText.includes('加载中'), 'no loading flash when the cache is warm');
+
+  // The dock shows a bare number today: say which P&L it is, with a sign.
+  beginRender();
+  hookState[0] = [{ product: { id: 'gold', name: '黄金' }, snapshot: { totalPnl: 12.52 } }];
+  const stripTree = reg['auto-investor-strip'].Component();
+  const items = findTree(stripTree, n => n.type === 'span'
+    && String(n.props?.className ?? '').includes('ai-strip-item'));
+  assert.ok(items.length >= 1, 'strip shows one item per product');
+  const itemText = JSON.stringify(items);
+  assert.ok(itemText.includes('累计'), 'strip states which P&L it shows');
+  assert.ok(/\+\d/.test(itemText), 'strip P&L carries an explicit sign');
+  assert.ok(!JSON.stringify(stripTree).includes('🪙'), 'no decorative emoji in the dock');
+});

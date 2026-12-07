@@ -215,7 +215,6 @@ window.__ModuleLoader__.load({
       .ai-up { color: var(--dsw-alias-state-success-primary); }
       .ai-down { color: var(--dsw-alias-state-error-primary); }
       .ai-flat { color: var(--dsw-alias-label-secondary); }
-      .ai-mono { font-variant-numeric: tabular-nums; }
 
       .ai-empty { padding: 26px 12px; text-align: center; color: var(--dsw-alias-label-secondary);
         border: 1px dashed var(--dsw-alias-border-l2); border-radius: 10px;
@@ -248,8 +247,6 @@ window.__ModuleLoader__.load({
       .ai-plot { position: relative; padding-left: 54px; }
       .ai-chart { width: 100%; height: auto; display: block; }
       .ai-chart .grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; }
-      .ai-chart .axis-label { fill: var(--dsw-alias-label-secondary); font-size: 10px;
-        font-variant-numeric: tabular-nums; }
       .ai-chart .line { stroke: currentColor; stroke-width: 2; fill: none;
         stroke-linejoin: round; stroke-linecap: round; }
       .ai-chart .area { fill: currentColor; opacity: .10; }
@@ -353,7 +350,10 @@ window.__ModuleLoader__.load({
       .ai-strip .ai-strip-item { display: inline-flex; gap: 6px; align-items: baseline;
         padding: 2px 9px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2);
         border: 1px solid var(--dsw-alias-border-l1); }
-      .ai-strip b { color: var(--dsw-alias-label-primary); font-weight: 600; }
+      /* No colour here: a rule on the b element would out-specify the
+         pnlClass and render every figure in the dock neutral. */
+      .ai-strip b { font-weight: 600; }
+      .ai-strip .ai-strip-k { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 
       .ai-input { flex: 1; min-width: 180px; height: 34px; padding: 0 12px;
         box-sizing: border-box; border-radius: 10px;
@@ -390,52 +390,11 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary-foreground, #fff); }
     `;
 
-    function Metric({ label, value, cls }) {
-      return h('div', { className: 'ai-metric' },
-        h('div', { className: 'k' }, label),
-        h('div', { className: `v ${cls ?? ''}` }, value));
-    }
-
     function Section({ accent, title, right }) {
       return h('div', { className: 'ai-sec' },
         h('span', { className: 'ai-bar' }),
         h('span', null, title),
         right ? h('span', { style: { marginLeft: 'auto' } }, right) : null);
-    }
-
-    /* Price chart with Y price axis and X time axis (geometry from host). */
-    function Chart({ chart }) {
-      if (!chart || !chart.points || chart.points.length < 2) {
-        return h('div', { className: 'ai-flat' }, '暂无走势数据');
-      }
-      const W = 640;
-      const H = 180;
-      const path = chart.points.map(p => `${p.x},${p.y}`).join(' ');
-      return h('svg', { className: 'ai-chart', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' },
-        // horizontal gridlines + price labels (Y axis)
-        chart.yAxis.ticks.map((t, i) => h('g', { key: `y${i}` },
-          h('line', { className: 'grid', x1: chart.plot.x0, x2: chart.plot.x1, y1: t.y, y2: t.y }),
-          h('text', {
-            className: 'axis-label', x: chart.plot.x0 - 8, y: t.y + 4,
-            textAnchor: 'end',
-          }, t.label))),
-        // time labels (X axis)
-        chart.xAxis.ticks.map((t, i) => h('text', {
-          key: `x${i}`, className: 'axis-label', x: t.x, y: H - 6, textAnchor: 'middle',
-        }, t.label)),
-        // axis frame
-        h('line', {
-          className: 'grid', x1: chart.plot.x0, x2: chart.plot.x0, y1: chart.plot.y0, y2: chart.plot.y1,
-        }),
-        h('line', {
-          className: 'grid', x1: chart.plot.x0, x2: chart.plot.x1, y1: chart.plot.y1, y2: chart.plot.y1,
-        }),
-        h('polyline', { className: 'line', points: path }),
-        h('circle', {
-          className: 'last-dot',
-          cx: chart.points[chart.points.length - 1].x,
-          cy: chart.points[chart.points.length - 1].y, r: 4,
-        }));
     }
 
     async function fetchProductState(productId, symbol) {
@@ -452,6 +411,14 @@ window.__ModuleLoader__.load({
     function writeChartSym(productId, sym) {
       try { globalThis.localStorage?.setItem(`auto-investor:chart:${productId}`, sym); } catch { /* non-fatal */ }
     }
+
+    /**
+     * Last good snapshot per product. The product switcher remounts the
+     * dashboard (`key: active`), so without this every switch flashed the
+     * loading frame for a full round trip. Module-level on purpose: it must
+     * outlive the component it was fetched by.
+     */
+    const stateCache = new Map();
 
     function Sparkline({ series, currency }) {
       const pts = (series ?? []).filter(p => Number.isFinite(p.price));
@@ -513,7 +480,9 @@ window.__ModuleLoader__.load({
     }
 
     function ProductDashboard({ productId }) {
-      const [state, setState] = React.useState(null);
+      // Lazy init so a warm cache paints on the very first frame instead of
+      // flashing 加载中… after the switcher remounts us.
+      const [state, setState] = React.useState(() => stateCache.get(productId) ?? null);
       const [error, setError] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
@@ -536,7 +505,7 @@ window.__ModuleLoader__.load({
         const load = async () => {
           try {
             const s = await fetchProductState(productId, chartSym);
-            if (alive) { setState(s); setError(null); }
+            if (alive) { stateCache.set(productId, s); setState(s); setError(null); }
           } catch (e) {
             const msg = String(e?.message ?? e);
             // Console keeps the raw detail; the screen gets errBrief().
@@ -558,7 +527,11 @@ window.__ModuleLoader__.load({
 
       const retry = () => { setError(null); setReloadTick((t) => t + 1); };
 
-      const reload = async () => setState(await fetchProductState(productId, chartSym));
+      const reload = async () => {
+        const s = await fetchProductState(productId, chartSym);
+        stateCache.set(productId, s);
+        setState(s);
+      };
 
       const act = async (kind) => {
         setBusy(true);
@@ -1057,8 +1030,9 @@ window.__ModuleLoader__.load({
         writeActive(id);
       };
 
+      // No <style> here: ProductDashboard and Strip each inject their own, so
+      // this page would only duplicate it in the same document.
       return h('div', null,
-        h('style', null, CSS),
         h('div', { className: 'ai-tabs' },
           products.map(p => h('button', {
             key: p.id,
@@ -1103,10 +1077,20 @@ window.__ModuleLoader__.load({
       if (!states?.length) return null;
       return h('div', { className: 'ai-strip' },
         h('style', null, CSS),
-        h('span', { className: 'ai-strip-title' }, '🪙 自动投资机'),
-        ...states.map(s => h('span', { key: s.product?.id, className: 'ai-strip-item' },
+        h('span', { className: 'ai-strip-title' }, '自动投资机'),
+        ...states.map((s) => {
+          const cur = s.snapshot?.currency;
+          // A bare number says nothing: name the figure and sign it, so the
+          // dock reads without relying on colour.
+          return h('span', {
+            key: s.product?.id,
+            className: 'ai-strip-item',
+            title: cur ? `${cur} 计价 · 累计收益` : '累计收益',
+          },
           s.product?.name ?? '',
-          h('b', { className: pnlClass(s.snapshot?.totalPnl) }, fmt(s.snapshot?.totalPnl)))));
+          h('span', { className: 'ai-strip-k' }, '累计'),
+          h('b', { className: pnlClass(s.snapshot?.totalPnl) }, signed(s.snapshot?.totalPnl)));
+        }));
     }
 
     return {
@@ -1115,6 +1099,7 @@ window.__ModuleLoader__.load({
       fmt,
       signed,
       fmtWhen,
+      stateCache,
       inject: ['slots', 'locale'],
       apply(ctx) {
         const t = (zh, en) => {
