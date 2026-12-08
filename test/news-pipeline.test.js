@@ -10,6 +10,13 @@ import { buildPrompt, buildReflectPrompt } from '../lib/strategist.js';
 
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), 'utf8');
 const feed = (name) => DEFAULT_FEEDS.find(f => f.name === name);
+/**
+ * A date `days` ago as YYYY-MM-DD. Fixtures that pass through the rolling
+ * newsMaxAgeDays gate (60d) must be computed, not hard-coded: absolute dates
+ * age past the window and the production freshness check silently drops the
+ * fixture — the exact defect this helper exists to prevent.
+ */
+const isoDay = (days) => new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
 
 /* ---------- I6: real-page fixtures guard selector drift ---------- */
 
@@ -60,15 +67,16 @@ test('ingestSearchResults uses publishedAt, drops stale and irrelevant items', a
   const db = { upsertNews(i) { stored.push(i); return true; }, latestNews: () => [] };
   const cfg = { newsMaxAgeDays: 60 };
   const offline = async () => { throw new Error('offline'); }; // date lookup fails
+  const fresh = isoDay(10); // inside the 60-day window whatever today is
   const kept = await ingestSearchResults(offline, db, [
-    { url: 'https://a', title: '央行连续12个月增持黄金', snippet: 'x', publishedAt: '2026-10-01T00:00:00Z' },
+    { url: 'https://a', title: '央行连续12个月增持黄金', snippet: 'x', publishedAt: `${fresh}T00:00:00Z` },
     { url: 'https://b', title: '美联储维持利率不变', snippet: 'y' }, // no date → estimated
     { url: 'https://c', title: '黄金ETF持仓回升', snippet: 'z', publishedAt: '2020-01-01T00:00:00Z' }, // stale
     { url: 'https://d', title: '国庆黄金周旅游火爆', snippet: 'j' }, // irrelevant
   ], 'web-search', cfg);
   assert.equal(kept, 2, 'fresh relevant items stored, stale + irrelevant dropped');
   const byUrl = Object.fromEntries(stored.map(i => [i.url, i]));
-  assert.equal(new Date(byUrl['https://a'].ts).toISOString().slice(0, 10), '2026-10-01');
+  assert.equal(new Date(byUrl['https://a'].ts).toISOString().slice(0, 10), fresh);
   assert.equal(byUrl['https://a'].tsEstimated, false, 'provider date is real');
   assert.equal(byUrl['https://b'].tsEstimated, true, 'missing provider date stays estimated when lookup fails');
   assert.ok(!byUrl['https://c'] && !byUrl['https://d']);
@@ -93,16 +101,17 @@ test('resolvePublishTime extracts dates from URL paths and article metadata', as
 test('ingestSearchResults resolves a real date from the article page', async () => {
   const stored = [];
   const db = { upsertNews(i) { stored.push(i); return true; }, latestNews: () => [] };
+  const fresh = isoDay(10); // one value shared by stub and assertion
   const fetchFn = async () => ({
     ok: true,
-    text: async () => '<meta name="pubdate" content="2026-11-04T09:00:00Z">',
+    text: async () => `<meta name="pubdate" content="${fresh}T09:00:00Z">`,
   });
   const kept = await ingestSearchResults(fetchFn, db, [
     { url: 'https://news.example.com/gold', title: '金价突破4100美元', snippet: 's' },
   ], 'web-search', { newsMaxAgeDays: 60 });
   assert.equal(kept, 1);
   assert.equal(stored[0].tsEstimated, false, 'page date beats the crawl-time estimate');
-  assert.equal(new Date(stored[0].ts).toISOString().slice(0, 10), '2026-11-04');
+  assert.equal(new Date(stored[0].ts).toISOString().slice(0, 10), fresh);
 });
 
 test('ingestFeeds resolves dates for undated index items via the article page', async () => {
@@ -111,16 +120,17 @@ test('ingestFeeds resolves dates for undated index items via the article page', 
     upsertNews(i) { this.last = i; return true; },
   };
   const feed = DEFAULT_FEEDS.find(f => f.name === '中国黄金协会');
+  const fresh = isoDay(10); // one value shared by stub and assertion
   const fetchFn = async (url) => {
     if (url.includes('/news/show-777.html')) {
-      return { ok: true, text: async () => '<div class="time">2026-10-30</div>' };
+      return { ok: true, text: async () => `<div class="time">${fresh}</div>` };
     }
     return { ok: true, text: async () => `${'x'.repeat(600)}<a href="/news/show-777.html">贵金属周报674期</a>` };
   };
   const res = await ingestFeeds(fetchFn, db, { newsMaxAgeDays: 60 }, [feed]);
   assert.equal(res.kept, 1);
   assert.equal(db.last.tsEstimated, false, 'detail-page date resolved');
-  assert.equal(new Date(db.last.ts + 8 * 3600_000).toISOString().slice(0, 10), '2026-10-30');
+  assert.equal(new Date(db.last.ts + 8 * 3600_000).toISOString().slice(0, 10), fresh);
 });
 
 test('backfillPublishDates upgrades stored estimates over time', async () => {
@@ -135,11 +145,12 @@ test('backfillPublishDates upgrades stored estimates over time', async () => {
     },
     removeNews() { return 0; },
   };
-  const fetchFn = async () => ({ ok: true, text: async () => '<div class="time">2026-09-29</div>' });
+  const fresh = isoDay(10); // resolved date must stay inside the 60-day window
+  const fetchFn = async () => ({ ok: true, text: async () => `<div class="time">${fresh}</div>` });
   const res = await backfillPublishDates(fetchFn, db, 5, { newsMaxAgeDays: 60 });
   assert.equal(res.upgraded, 1);
   assert.equal(rows[0].tsEstimated, false, 'estimate cleared');
-  assert.equal(new Date(rows[0].ts + 8 * 3600_000).toISOString().slice(0, 10), '2026-09-29');
+  assert.equal(new Date(rows[0].ts + 8 * 3600_000).toISOString().slice(0, 10), fresh);
 });
 
 test('resolvePublishTime parses year-less MM-DD times and infers the year', async () => {
