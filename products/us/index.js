@@ -80,7 +80,6 @@ export default {
       { path: 'signals.valuation.weight', min: 0, max: 2, step: 0.1 },
       { path: 'candidates.threshold', min: 0.5, max: 1.5, step: 0.05 },
       { path: 'signals.yieldCurve.weight', min: 0, max: 2, step: 0.1 },
-      { path: 'candidates.threshold', min: 0.5, max: 1.5, step: 0.05 },
     ],
   },
 

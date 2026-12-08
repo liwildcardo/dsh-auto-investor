@@ -430,13 +430,6 @@ export function createProductEngine({
     return Math.round((below / (vals.length - 1)) * 100) / 100;
   }
 
-  /** Candidate threshold: version-evolved > product default > 0.8. */
-  function candidateThreshold() {
-    const v = Number(current().strategy?.candidates?.threshold);
-    if (Number.isFinite(v)) return v;
-    const p = Number(cfg.strategy?.candidates?.threshold);
-    return Number.isFinite(p) ? p : 0.8;
-  }
   /** Cross-sectional PE percentile within the pool. */
   const pePercentileOf = (symbol) => percentileOf((sym) => quote?.[sym]?.pe, symbol);
 
