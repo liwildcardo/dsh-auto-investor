@@ -445,6 +445,14 @@ export function createProductEngine({
    *  valuation 信号自动回退纯 PE。 */
   const pbPercentileOf = (symbol) => percentileOf((sym) => quote?.[sym]?.pb, symbol);
 
+  /** Candidate threshold: version-evolved > product default > 0.8. */
+  function candidateThreshold() {
+    const v = Number(current().strategy?.candidates?.threshold);
+    if (Number.isFinite(v)) return v;
+    const p = Number(cfg.strategy?.candidates?.threshold);
+    return Number.isFinite(p) ? p : 0.8;
+  }
+
   function candidates(news) {
     const list = product.market.kind === 'single'
       ? [pool()[0]?.symbol ?? product.id]
